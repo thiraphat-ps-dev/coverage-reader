@@ -1,0 +1,1334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- No network access at all: the page reads the report you give it; it never sends it anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Coverage Reader</title>
+<meta name="description" content="Drop an lcov.info or Istanbul coverage JSON file and see what is worth testing next: files ranked by uncovered lines, uncovered ranges, functions and branches, a threshold check, a before and after comparison, and diff coverage for a pull request. Runs entirely in your browser.">
+<script>
+try { var t = localStorage.getItem('coverage-reader:theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<style>
+:root{
+  color-scheme:light;
+  --page:#f6f6f4;--card:#fff;--well:#f1f1ee;--border:#e3e3e0;--text:#191919;--muted:#666;--accent:#257de0;--accent-bg:#e6f0fc;
+  --bad:#b3261e;--bad-bg:#fdecea;--warn:#8a5a00;--warn-bg:#fff4d6;--ok:#0b6b2a;--ok-bg:#e7f5ea;--skip:#8a8a85;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  color-scheme:dark;--page:#111;--card:#191919;--well:#222;--border:#2e2e2e;--text:#f2f2f2;--muted:#a3a3a3;--accent:#5aa2f0;--accent-bg:#16263a;
+  --bad:#ff8a80;--bad-bg:#3a1a18;--warn:#ffcc4d;--warn-bg:#3a2f10;--ok:#7ddc95;--ok-bg:#15301c;--skip:#6f6f6f;
+}}
+:root[data-theme="dark"]{
+  color-scheme:dark;--page:#111;--card:#191919;--well:#222;--border:#2e2e2e;--text:#f2f2f2;--muted:#a3a3a3;--accent:#5aa2f0;--accent-bg:#16263a;
+  --bad:#ff8a80;--bad-bg:#3a1a18;--warn:#ffcc4d;--warn-bg:#3a2f10;--ok:#7ddc95;--ok-bg:#15301c;--skip:#6f6f6f;
+}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--page);color:var(--text);font:15px/1.5 var(--sans);overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{max-width:1160px;margin:0 auto;padding:40px 16px 80px}
+header{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+h1{font-size:30px;margin:0 0 6px;letter-spacing:-.01em}
+.lede{color:var(--muted);margin:0;max-width:66ch}
+.iconbtn{flex:none;width:36px;height:36px;border-radius:10px;border:1px solid var(--border);background:var(--card);cursor:pointer;display:grid;place-items:center}
+.iconbtn:hover{background:var(--well)}
+.btn{border:1px solid var(--border);background:var(--card);border-radius:8px;padding:6px 12px;cursor:pointer;font-size:14px;display:inline-block}
+.btn:hover{background:var(--well)}
+.btn.sm{padding:2px 9px;font-size:13px}
+.btn[aria-pressed="true"]{background:var(--accent-bg);border-color:var(--accent)}
+.bar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:20px}
+.bar select,select.s,input.s{border:1px solid var(--border);border-radius:8px;background:var(--card);padding:5px 8px;font-size:14px;max-width:100%}
+.privacy{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;margin-left:auto}
+.privacy svg{color:var(--ok);flex:none}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px}
+.panel.over{border-color:var(--accent);background:var(--accent-bg)}
+.panel h2{font-size:14px;margin:0 0 8px;display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.panel h2 span{font-weight:400;color:var(--muted);font-size:12px}
+label.f{display:block;font-size:12px;color:var(--muted);margin:8px 0 3px}
+input.t,textarea{width:100%;border:1px solid var(--border);border-radius:8px;background:var(--page);padding:6px 9px;font:13px var(--mono)}
+textarea{min-height:110px;resize:vertical;line-height:1.45;white-space:pre;overflow:auto}
+.prow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:8px;font-size:12px;color:var(--muted)}
+.err{color:var(--bad);font-size:13px;margin-top:8px;overflow-wrap:anywhere}
+.hint{font-size:13px;color:var(--muted);margin:6px 0 0;overflow-wrap:anywhere}
+h2.sec{font-size:15px;margin:28px 0 10px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px}
+.card .k{font:600 11px var(--sans);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.card .v{font-size:26px;font-weight:650;letter-spacing:-.01em}
+.card .d{font-size:13px;color:var(--muted)}
+.meter{height:6px;border-radius:3px;background:var(--well);overflow:hidden;margin-top:8px}
+.meter i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.notes{display:grid;gap:6px}
+.note{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:8px 12px;font-size:14px;overflow-wrap:anywhere}
+.note b{display:block}
+.note.ok{border-left:4px solid var(--ok)}
+.note.bad{border-left:4px solid var(--bad)}
+.note.warn{border-left:4px solid var(--warn)}
+.note .btn{margin-top:6px}
+.scroll{overflow-x:auto;border:1px solid var(--border);border-radius:10px;background:var(--card)}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{padding:6px 10px;text-align:left;white-space:nowrap;border-bottom:1px solid var(--border)}
+tr:last-child td{border-bottom:0}
+th{font:600 11px var(--sans);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;background:var(--well)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+td .sub{color:var(--muted);font-size:12px}
+.link{border:0;background:none;padding:0;cursor:pointer;color:var(--accent);font:13px var(--mono);text-align:left}
+.link:hover{text-decoration:underline}
+.fold{border:0;background:none;padding:0;cursor:pointer;font:600 13px var(--mono);text-align:left}
+tr.sel td{background:var(--accent-bg)}
+.pill{display:inline-block;font:600 11px var(--sans);padding:1px 7px;border-radius:999px}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}
+.pill.bad{background:var(--bad-bg);color:var(--bad)}
+.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.mini{display:inline-block;width:54px;height:6px;border-radius:3px;background:var(--well);overflow:hidden;vertical-align:middle;margin-left:8px}
+.mini i{display:block;height:100%;background:var(--accent)}
+.thr{display:grid;grid-template-columns:auto repeat(4,minmax(0,1fr));gap:6px 8px;align-items:center;font-size:13px}
+.thr input{width:100%;border:1px solid var(--border);border-radius:8px;background:var(--page);padding:4px 6px;font:13px var(--mono)}
+.thr .hd{font:600 11px var(--sans);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;overflow:hidden;text-overflow:ellipsis}
+.kv{display:grid;gap:10px}
+.kv h3{font-size:13px;margin:0 0 2px}
+.kv .mono,.mono{font:13px/1.6 var(--mono);overflow-wrap:anywhere}
+.src td{padding:0 8px;border:0;font:12.5px/1.5 var(--mono);white-space:pre}
+.src td.ln,.src td.hc{text-align:right;color:var(--muted);user-select:none;width:1%}
+.src tr.c td.hc{color:var(--ok)}
+.src tr.u td{background:var(--bad-bg)}
+.src tr.p td{background:var(--warn-bg)}
+.src tr.c td.ln{box-shadow:inset 3px 0 0 var(--ok)}
+.src tr.u td.ln{box-shadow:inset 3px 0 0 var(--bad)}
+.src tr.p td.ln{box-shadow:inset 3px 0 0 var(--warn)}
+.srcbox{max-height:560px;overflow:auto}
+details{font-size:14px}
+summary{cursor:pointer}
+.delta.up{color:var(--ok)}
+.delta.down{color:var(--bad)}
+footer{margin-top:48px;color:var(--muted);font-size:13px;display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between}
+footer a{color:var(--muted)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Coverage Reader</h1>
+      <p class="lede">Drop or paste a test coverage report (lcov.info, or Istanbul coverage-final.json and coverage-summary.json) and see what is worth testing next: files ranked by uncovered lines, the uncovered ranges, functions and branches in each, a threshold check, a before and after comparison, and diff coverage for a pull request.</p>
+    </div>
+    <button class="iconbtn" id="theme" type="button" aria-label="Switch to dark theme">
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+    </button>
+  </header>
+
+  <div class="bar">
+    <button class="btn" id="sample" type="button">Load the sample</button>
+    <button class="btn" id="reset" type="button">Clear</button>
+    <span class="privacy"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 2.5 3.8v3.9c0 3.2 2.3 5.9 5.5 6.8 3.2-.9 5.5-3.6 5.5-6.8V3.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m5.6 8 1.7 1.7 3.2-3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Nothing is sent anywhere. This page cannot make network requests.</span>
+  </div>
+
+  <section class="grid">
+    <div class="panel" id="p-main">
+      <h2>1. Coverage report <span>lcov.info or Istanbul JSON</span></h2>
+      <textarea id="t-main" spellcheck="false" aria-label="Coverage report text" placeholder="TN:&#10;SF:src/math.js&#10;FN:1,add&#10;FNDA:3,add&#10;DA:1,3&#10;DA:2,0&#10;BRDA:2,0,0,-&#10;end_of_record"></textarea>
+      <div class="prow"><label class="btn sm" for="f-main">Choose files</label><input id="f-main" type="file" multiple hidden><span id="s-main">Drop files here. Several reports are merged.</span></div>
+      <p class="err" id="e-main" hidden></p>
+    </div>
+    <div class="panel" id="p-base">
+      <h2>2. Baseline report <span>optional, to compare</span></h2>
+      <textarea id="t-base" spellcheck="false" aria-label="Baseline coverage report text" placeholder="The report from before the change, or from the main branch"></textarea>
+      <div class="prow"><label class="btn sm" for="f-base">Choose files</label><input id="f-base" type="file" multiple hidden><span id="s-base">Report 1 is "after", this one is "before".</span></div>
+      <p class="err" id="e-base" hidden></p>
+    </div>
+    <div class="panel" id="p-diff">
+      <h2>3. Git diff <span>optional, for diff coverage</span></h2>
+      <textarea id="t-diff" spellcheck="false" aria-label="Unified diff text" placeholder="Output of: git diff main...HEAD&#10;&#10;diff --git a/src/math.js b/src/math.js&#10;--- a/src/math.js&#10;+++ b/src/math.js&#10;@@ -1,3 +1,6 @@"></textarea>
+      <div class="prow"><label class="btn sm" for="f-diff">Choose a file</label><input id="f-diff" type="file" hidden><span id="s-diff">The diff must end at the commit report 1 was made from.</span></div>
+      <p class="err" id="e-diff" hidden></p>
+    </div>
+  </section>
+
+  <div class="bar" style="margin-top:14px">
+    <label for="exclude" style="font-size:14px">Exclude paths:</label>
+    <input class="s" id="exclude" style="flex:1 1 220px;font-family:var(--mono);font-size:13px" spellcheck="false" placeholder="node_modules, **/*.test.js, src/generated">
+    <label for="rounding" style="font-size:14px">Percent:</label>
+    <select id="rounding" class="s">
+      <option value="floor">rounded down (Istanbul, Jest, Vitest, c8, nyc)</option>
+      <option value="nearest">rounded to nearest (Node test runner)</option>
+    </select>
+  </div>
+
+  <div id="out" aria-live="polite"></div>
+
+  <footer>
+    <span>Coverage Reader · one HTML file, MIT licensed · part of <a href="https://thiraphat-ps-dev.github.io/thira-tools/">Thira Tools</a></span>
+    <a href="https://github.com/thiraphat-ps-dev/coverage-reader">Source</a>
+  </footer>
+</main>
+
+<script>
+(function () {
+'use strict';
+
+/* === LOGIC START === (no DOM in this part, so it can be tested in Node) */
+
+/* ---------- Paths ---------- */
+function normPath(p) {
+  p = String(p).trim().replace(/\\/g, '/').replace(/([^:\/])\/{2,}/g, '$1/').replace(/^\.\//, '');
+  return p.replace(/^[A-Za-z]:/, function (d) { return d.toLowerCase(); });
+}
+function isAbs(p) { return /^([a-z]:)?\//i.test(p); }
+function baseName(p) { var i = p.lastIndexOf('/'); return i < 0 ? p : p.slice(i + 1); }
+// Longest common directory prefix, ending in "/" (or "").
+function commonDir(paths) {
+  if (!paths.length) return '';
+  var first = paths[0].split('/'); first.pop();
+  var n = first.length;
+  for (var i = 1; i < paths.length && n > 0; i++) {
+    var s = paths[i].split('/'); s.pop();
+    var j = 0;
+    while (j < n && j < s.length && s[j] === first[j]) j++;
+    n = j;
+  }
+  return n ? first.slice(0, n).join('/') + '/' : '';
+}
+
+/* ---------- lcov ---------- */
+// Counting rule: lines = DA records, functions = FN records (hits from FNDA), branches = BRDA records.
+// The summary records LF, LH, FNF, FNH, BRF, BRH are only used when a file has no detail records.
+function parseLcov(text) {
+  var files = [], cur = null, bad = 0, rows = String(text).split('\n');
+  function open(p) {
+    cur = { path: normPath(p), da: new Map(), fn: [], fnda: [], fnl: {}, br: new Map(), sum: {} };
+  }
+  function close() {
+    if (!cur) return;
+    var f = { path: cur.path, detail: true, lines: cur.da, fns: [], branches: [], stmts: null, n: 1, mismatch: [] };
+    var byName = {};
+    cur.fn.forEach(function (x) {
+      var o = { name: x.name, line: x.line, hits: 0 };
+      f.fns.push(o);
+      (byName[x.name] = byName[x.name] || { list: [], next: 0 }).list.push(o);
+    });
+    cur.fnda.forEach(function (x) {
+      var e = byName[x.name];
+      if (!e) { var o = { name: x.name, line: null, hits: x.hits }; f.fns.push(o); byName[x.name] = { list: [o], next: 1 }; return; }
+      // The nth FNDA for a name belongs to the nth FN with that name; extra ones add up on the last.
+      var t = e.list[Math.min(e.next, e.list.length - 1)]; e.next++;
+      t.hits += x.hits;
+    });
+    cur.br.forEach(function (b) { f.branches.push(b); });
+    var s = cur.sum, c = countsOf(f);
+    if (!cur.da.size && !f.fns.length && !f.branches.length && (s.LF || s.FNF || s.BRF)) {
+      // A report with summary records only.
+      f.detail = false; f.lines = null;
+      f.c = { l: [s.LH || 0, s.LF || 0], f: [s.FNH || 0, s.FNF || 0], b: [s.BRH || 0, s.BRF || 0], s: null };
+    } else {
+      [['LF', c.l[1], 'DA'], ['LH', c.l[0], 'DA'], ['FNF', c.f[1], 'FN'], ['FNH', c.f[0], 'FNDA'], ['BRF', c.b[1], 'BRDA'], ['BRH', c.b[0], 'BRDA']].forEach(function (m) {
+        if (s[m[0]] != null && s[m[0]] !== m[1]) f.mismatch.push(m[0] + ' says ' + s[m[0]] + ', the ' + m[2] + ' records give ' + m[1]);
+      });
+      f.c = c;
+    }
+    files.push(f); cur = null;
+  }
+  for (var i = 0; i < rows.length; i++) {
+    var l = rows[i];
+    if (l.charCodeAt(l.length - 1) === 13) l = l.slice(0, -1);
+    if (!l) continue;
+    if (l.charCodeAt(0) <= 32) { l = l.trim(); if (!l) continue; }
+    if (l.charCodeAt(0) === 68 && l.charCodeAt(1) === 65 && l.charCodeAt(2) === 58) { // DA:
+      if (!cur) { bad++; continue; }
+      var c1 = l.indexOf(',', 3), c2 = l.indexOf(',', c1 + 1);
+      var ln = +l.slice(3, c1), hits = +(c2 < 0 ? l.slice(c1 + 1) : l.slice(c1 + 1, c2));
+      if (c1 < 0 || !(ln >= 0) || hits !== hits) { bad++; continue; }
+      if (hits < 0) hits = 0;
+      cur.da.set(ln, (cur.da.get(ln) || 0) + hits);
+      continue;
+    }
+    l = l.trim();
+    if (!l) continue;
+    if (l === 'end_of_record') { close(); continue; }
+    var c = l.indexOf(':');
+    if (c < 0) { bad++; continue; }
+    var key = l.slice(0, c), v = l.slice(c + 1), a;
+    if (key === 'SF') { close(); open(v); continue; }
+    if (key === 'TN') continue;
+    if (!cur) { bad++; continue; }
+    if (key === 'FN') {
+      a = v.split(',');
+      if (a.length >= 3 && /^\d+$/.test(a[1])) cur.fn.push({ line: +a[0], name: a.slice(2).join(',') }); // lcov 2: FN:start,end,name
+      else cur.fn.push({ line: +a[0], name: a.slice(1).join(',') });
+    } else if (key === 'FNDA') {
+      var k = v.indexOf(',');
+      cur.fnda.push({ hits: Math.max(0, +v.slice(0, k) || 0), name: v.slice(k + 1) });
+    } else if (key === 'FNL') { // lcov 2: FNL:index,start[,end] then FNA:index,hits,name
+      a = v.split(','); cur.fnl[a[0]] = +a[1];
+    } else if (key === 'FNA') {
+      a = v.split(',');
+      var nm = a.slice(2).join(',');
+      cur.fn.push({ line: cur.fnl[a[0]] != null ? cur.fnl[a[0]] : null, name: nm });
+      cur.fnda.push({ hits: Math.max(0, +a[1] || 0), name: nm });
+    } else if (key === 'BRDA') {
+      a = v.split(',');
+      if (a.length < 4) { bad++; continue; }
+      var tk = a[a.length - 1], taken = tk === '-' ? null : Math.max(0, +tk || 0);
+      var b = { line: +a[0], block: a[1], branch: a.slice(2, -1).join(','), taken: taken };
+      var bk = b.line + '\u0000' + b.block + '\u0000' + b.branch, old = cur.br.get(bk);
+      if (old) old.taken = addTaken(old.taken, taken); else cur.br.set(bk, b);
+    } else if (key === 'LF' || key === 'LH' || key === 'FNF' || key === 'FNH' || key === 'BRF' || key === 'BRH') {
+      cur.sum[key] = +v;
+    }
+  }
+  close();
+  return { format: 'lcov', files: files, bad: bad };
+}
+function addTaken(a, b) { return a == null ? b : b == null ? a : a + b; }
+
+/* ---------- Istanbul JSON ---------- */
+function parseIstanbul(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('This JSON is not an Istanbul coverage file (expected an object keyed by file path).');
+  var files = [], unknown = 0, format = null, recorded = null;
+  Object.keys(obj).forEach(function (k) {
+    var v = obj[k];
+    if (v && v.data && (v.data.statementMap || v.data.s)) v = v.data;
+    if (v && typeof v === 'object' && (v.statementMap || v.s)) {
+      format = format || 'istanbul-final';
+      files.push(istanbulFile(v.path || k, v));
+    } else if (v && v.lines && typeof v.lines.total === 'number') {
+      format = format || 'istanbul-summary';
+      if (k === 'total') { recorded = v; return; }
+      var g = function (m) { return v[m] && typeof v[m].total === 'number' ? [+v[m].covered || 0, v[m].total] : null; };
+      files.push({ path: normPath(k), detail: false, lines: null, fns: [], branches: [], stmts: null, n: 1, mismatch: [],
+        c: { l: g('lines'), f: g('functions') || [0, 0], b: g('branches') || [0, 0], s: g('statements') } });
+    } else unknown++;
+  });
+  if (!files.length && unknown && !recorded) throw new Error('This JSON is not an Istanbul coverage file: no entry has statement or line data.');
+  return { format: format || 'istanbul-final', files: files, bad: unknown, recorded: recorded };
+}
+function istanbulFile(path, v) {
+  var f = { path: normPath(path), detail: true, lines: new Map(), fns: [], branches: [], stmts: [], n: 1, mismatch: [] };
+  var sm = v.statementMap || {}, fm = v.fnMap || {}, bm = v.branchMap || {};
+  Object.keys(v.s || {}).forEach(function (id) {
+    var m = sm[id], h = +v.s[id] || 0, ln = m && m.start ? m.start.line : null;
+    f.stmts.push({ key: m && m.start ? ln + ':' + m.start.column + '-' + (m.end ? m.end.line + ':' + m.end.column : '') : '#' + id, line: ln, hits: h });
+  });
+  linesFromStmts(f);
+  Object.keys(v.f || {}).forEach(function (id) {
+    var m = fm[id] || {};
+    var line = m.decl && m.decl.start && m.decl.start.line != null ? m.decl.start.line : m.loc && m.loc.start && m.loc.start.line != null ? m.loc.start.line : m.line != null ? m.line : null;
+    f.fns.push({ name: m.name || '(anonymous_' + id + ')', line: line, hits: +v.f[id] || 0 });
+  });
+  Object.keys(v.b || {}).forEach(function (id) {
+    var m = bm[id] || {}, arr = Array.isArray(v.b[id]) ? v.b[id] : [];
+    var line = m.loc && m.loc.start && m.loc.start.line != null ? m.loc.start.line : m.line != null ? m.line : null;
+    arr.forEach(function (n, i) { f.branches.push({ line: line, block: String(id), branch: String(i), taken: +n || 0, type: m.type || null }); });
+  });
+  f.c = countsOf(f);
+  return f;
+}
+// Istanbul's rule: a line's hit count is the highest count of any statement that starts on it.
+function linesFromStmts(f) {
+  f.lines = new Map(); f.sorted = null;
+  f.stmts.forEach(function (s) {
+    if (s.line == null) return;
+    var p = f.lines.get(s.line);
+    if (p === undefined || p < s.hits) f.lines.set(s.line, s.hits);
+  });
+}
+
+function countsOf(f) {
+  var lc = 0, fc = 0, bc = 0, sc = 0;
+  f.lines.forEach(function (h) { if (h > 0) lc++; });
+  f.fns.forEach(function (x) { if (x.hits > 0) fc++; });
+  f.branches.forEach(function (x) { if (x.taken > 0) bc++; });
+  if (f.stmts) f.stmts.forEach(function (x) { if (x.hits > 0) sc++; });
+  return { l: [lc, f.lines.size], f: [fc, f.fns.length], b: [bc, f.branches.length], s: f.stmts ? [sc, f.stmts.length] : null };
+}
+
+/* ---------- Detect, parse, merge ---------- */
+function parseReport(text) {
+  var t = String(text || '').replace(/^\uFEFF/, '');
+  if (!t.trim()) return null;
+  if (/^\s*[{[]/.test(t)) {
+    var obj;
+    try { obj = JSON.parse(t); } catch (e) { throw new Error('This starts like JSON but does not parse: ' + e.message); }
+    return parseIstanbul(obj);
+  }
+  if (/^\s*</.test(t)) throw new Error('This looks like XML (Cobertura or Clover). This page reads lcov and Istanbul JSON; most tools can also write lcov.');
+  if (/(^|\n)\s*(SF|TN):/.test(t)) return parseLcov(t);
+  throw new Error('Not a coverage report this page knows. Expected lcov (lines such as SF:, DA:, end_of_record) or Istanbul JSON.');
+}
+// Same file more than once (merged reports, or two runs): hit counts are added per line, function and branch.
+function cloneFile(f) {
+  return { path: f.path, detail: f.detail, lines: f.lines ? new Map(f.lines) : null, fns: f.fns.map(function (x) { return { name: x.name, line: x.line, hits: x.hits }; }),
+    branches: f.branches.map(function (x) { return { line: x.line, block: x.block, branch: x.branch, taken: x.taken, type: x.type }; }),
+    stmts: f.stmts ? f.stmts.map(function (x) { return { key: x.key, line: x.line, hits: x.hits }; }) : null, n: f.n, mismatch: f.mismatch.slice(), c: f.c, own: true };
+}
+function mergeInto(a, b) {
+  a.n += b.n;
+  if (!a.detail || !b.detail) {
+    if (!a.detail && b.detail) { var n = a.n, cp = cloneFile(b); Object.keys(cp).forEach(function (k) { a[k] = cp[k]; }); a.n = n; }
+    else if (!a.detail && !b.detail && b.c.l && a.c.l && b.c.l[0] > a.c.l[0]) a.c = b.c;
+    a.lossy = true;
+    return;
+  }
+  if (a.stmts && b.stmts) {
+    var sk = new Map();
+    a.stmts.forEach(function (s) { sk.set(s.key, s); });
+    b.stmts.forEach(function (s) { var o = sk.get(s.key); if (o) o.hits += s.hits; else a.stmts.push({ key: s.key, line: s.line, hits: s.hits }); });
+    linesFromStmts(a);
+  } else {
+    a.stmts = null; a.sorted = null;
+    b.lines.forEach(function (h, ln) { a.lines.set(ln, (a.lines.get(ln) || 0) + h); });
+  }
+  var fk = new Map(), seen = {};
+  function fkey(x, reg) { var base = x.name + '\u0000' + x.line; reg[base] = (reg[base] || 0) + 1; return base + '\u0000' + reg[base]; }
+  a.fns.forEach(function (x) { fk.set(fkey(x, seen), x); });
+  seen = {};
+  b.fns.forEach(function (x) { var o = fk.get(fkey(x, seen)); if (o) o.hits += x.hits; else a.fns.push({ name: x.name, line: x.line, hits: x.hits }); });
+  var bk = new Map();
+  a.branches.forEach(function (x) { bk.set(x.line + '\u0000' + x.block + '\u0000' + x.branch, x); });
+  b.branches.forEach(function (x) { var o = bk.get(x.line + '\u0000' + x.block + '\u0000' + x.branch); if (o) o.taken = addTaken(o.taken, x.taken); else a.branches.push({ line: x.line, block: x.block, branch: x.branch, taken: x.taken, type: x.type }); });
+  a.mismatch = [];
+  a.c = countsOf(a);
+}
+function mergeReports(reports) {
+  var map = new Map(), formats = [], bad = 0, slashes = 0;
+  reports.forEach(function (r) {
+    if (!r) return;
+    if (formats.indexOf(r.format) < 0) formats.push(r.format);
+    bad += r.bad || 0;
+    r.files.forEach(function (f) {
+      var o = map.get(f.path);
+      if (!o) { map.set(f.path, f); return; }
+      if (!o.own) { o = cloneFile(o); map.set(f.path, o); } // parsed reports are never changed
+      mergeInto(o, f);
+    });
+  });
+  var files = Array.from(map.values());
+  var root = files.length && files.every(function (f) { return isAbs(f.path); }) ? commonDir(files.map(function (f) { return f.path; })) : '';
+  files.forEach(function (f) {
+    f.disp = f.path.slice(root.length);
+    f.ul = f.c.l ? f.c.l[1] - f.c.l[0] : 0; f.uf = f.c.f[1] - f.c.f[0]; f.ub = f.c.b[1] - f.c.b[0];
+  });
+  return { files: files, formats: formats, bad: bad, root: root };
+}
+
+/* ---------- Numbers ---------- */
+function rawPct(c, t) { return t ? c / t * 100 : 100; }
+// "floor" is Istanbul's own formula (never shows 100 unless everything is covered); "nearest" is what Node prints.
+function pct(c, t, mode) {
+  if (!t) return 100;
+  if (mode === 'nearest') return +(c / t * 100).toFixed(2);
+  return Math.floor((1000 * 100 * c) / t / 10) / 100;
+}
+function fmtPct(c, t, mode) { return pct(c, t, mode).toFixed(2) + '%'; }
+function totalsOf(files) {
+  var T = { l: [0, 0], f: [0, 0], b: [0, 0], s: null, noLines: 0 };
+  files.forEach(function (f) {
+    if (f.c.l) { T.l[0] += f.c.l[0]; T.l[1] += f.c.l[1]; } else T.noLines++;
+    T.f[0] += f.c.f[0]; T.f[1] += f.c.f[1];
+    T.b[0] += f.c.b[0]; T.b[1] += f.c.b[1];
+    if (f.c.s) { T.s = T.s || [0, 0]; T.s[0] += f.c.s[0]; T.s[1] += f.c.s[1]; }
+  });
+  return T;
+}
+
+/* ---------- Per file detail ---------- */
+function sortedLines(f) {
+  if (!f.sorted) f.sorted = Array.from(f.lines.keys()).sort(function (a, b) { return a - b; });
+  return f.sorted;
+}
+// Uncovered ranges. A range runs until the next line that was executed, so blank and comment lines
+// inside it do not split it (the same rule as Istanbul's text reporter).
+function uncoveredRanges(f) {
+  if (!f.detail) return [];
+  var out = [], open = null;
+  sortedLines(f).forEach(function (ln) {
+    if (f.lines.get(ln) > 0) { open = null; return; }
+    if (open) open[1] = ln; else { open = [ln, ln]; out.push(open); }
+  });
+  return out;
+}
+function fmtRanges(r, max) {
+  var s = r.slice(0, max || r.length).map(function (x) { return x[0] === x[1] ? String(x[0]) : x[0] + '-' + x[1]; }).join(', ');
+  return max && r.length > max ? s + ' and ' + (r.length - max) + ' more' : s;
+}
+// Branches grouped by line. Each untaken one says whether it was evaluated and not taken (0) or never reached (-).
+function branchLines(f) {
+  var by = new Map();
+  f.branches.forEach(function (b) {
+    var g = by.get(b.line);
+    if (!g) by.set(b.line, g = { line: b.line, total: 0, taken: 0, untaken: [] });
+    g.total++;
+    if (b.taken > 0) g.taken++; else g.untaken.push(b);
+  });
+  return Array.from(by.values()).filter(function (g) { return g.untaken.length; }).sort(function (a, b) { return (a.line || 0) - (b.line || 0); });
+}
+function branchLabel(b) {
+  var s = 'block ' + b.block + ', branch ' + b.branch;
+  if (b.type === 'if') s += b.branch === '0' ? ' (if path)' : ' (else path)';
+  else if (b.type) s += ' (' + b.type + ')';
+  return s + (b.taken == null ? ': never reached' : ': not taken');
+}
+
+/* ---------- Exclude patterns ---------- */
+// Comma separated. * stays inside one path segment, ** crosses segments. A pattern matches whole segments anywhere in the path.
+function globToRe(p) {
+  p = p.trim().replace(/\\/g, '/').replace(/^\.?\//, '').replace(/\/$/, '');
+  if (!p) return null;
+  var re = '', i = 0;
+  while (i < p.length) {
+    var ch = p[i];
+    if (ch === '*') {
+      if (p[i + 1] === '*') { i += 2; if (p[i] === '/') { i++; re += '(?:.*/)?'; } else re += '.*'; continue; }
+      re += '[^/]*';
+    } else if (ch === '?') re += '[^/]';
+    else re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    i++;
+  }
+  return new RegExp('(?:^|/)' + re + '(?:/|$)');
+}
+function excluder(text) {
+  var res = String(text || '').split(',').map(globToRe).filter(Boolean);
+  return function (p) { for (var i = 0; i < res.length; i++) if (res[i].test(p)) return true; return false; };
+}
+var SUSPECT = [
+  { id: 'node_modules', label: 'Dependencies (node_modules)', re: /(^|\/)node_modules\//, add: 'node_modules' },
+  { id: 'vendor', label: 'Vendored code', re: /(^|\/)(vendor|third_party)\//, add: 'vendor, third_party' },
+  { id: 'build', label: 'Build output', re: /(^|\/)(dist|build|out|\.next|\.nuxt|\.svelte-kit|coverage)\//, add: 'dist, build, out, .next, .nuxt, .svelte-kit, coverage' },
+  { id: 'generated', label: 'Generated files', re: /(^|\/)(generated|__generated__)\/|\.(generated|gen|min)\.[a-z]+$|\.pb\.[a-z]+$|\.d\.ts$/, add: 'generated, __generated__, **/*.generated.*, **/*.gen.*, **/*.min.*, **/*.pb.*, **/*.d.ts' },
+  { id: 'tests', label: 'Test files', re: /(^|\/)(__tests__|__mocks__|tests?|specs?)\/|\.(test|spec)\.[a-z]+$/, add: '__tests__, __mocks__, test, tests, spec, specs, **/*.test.*, **/*.spec.*' }
+];
+
+/* ---------- Sorting and the folder tree ---------- */
+var SORTS = {
+  ul: function (a, b) { return b.ul - a.ul || b.ub - a.ub || cmp(a.disp, b.disp); },
+  ub: function (a, b) { return b.ub - a.ub || b.ul - a.ul || cmp(a.disp, b.disp); },
+  uf: function (a, b) { return b.uf - a.uf || b.ul - a.ul || cmp(a.disp, b.disp); },
+  pct: function (a, b) { return linePct(a) - linePct(b) || b.ul - a.ul || cmp(a.disp, b.disp); },
+  path: function (a, b) { return cmp(a.disp, b.disp); }
+};
+function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+function linePct(f) { return f.c.l ? rawPct(f.c.l[0], f.c.l[1]) : 100; }
+function buildTree(files) {
+  var root = { name: '', path: '', dirs: new Map(), files: [], c: null };
+  files.forEach(function (f) {
+    var parts = f.disp.split('/'), node = root;
+    for (var i = 0; i < parts.length - 1; i++) {
+      var d = node.dirs.get(parts[i]);
+      if (!d) node.dirs.set(parts[i], d = { name: parts[i], path: node.path + parts[i] + '/', dirs: new Map(), files: [], c: null });
+      node = d;
+    }
+    node.files.push(f);
+  });
+  (function roll(n) {
+    var all = n.files.slice();
+    n.dirs.forEach(function (d) { roll(d); all.push({ c: d.c }); });
+    n.c = totalsOf(all); n.count = n.files.length;
+    n.dirs.forEach(function (d) { n.count += d.count; });
+    // A folder whose only content is one folder is shown joined: "src/app".
+    n.dirs.forEach(function (d, k) {
+      while (d.files.length === 0 && d.dirs.size === 1) {
+        var only = d.dirs.values().next().value;
+        only.name = d.name + '/' + only.name; d = only;
+      }
+      n.dirs.set(k, d);
+    });
+  })(root);
+  return root;
+}
+
+/* ---------- Thresholds ---------- */
+// A positive number is a minimum percent. A negative number is the most uncovered items allowed (as in Jest and Vitest).
+var METRICS = [['l', 'Lines'], ['f', 'Functions'], ['b', 'Branches'], ['s', 'Statements']];
+function checkOne(c, limit, mode) {
+  if (!c) return { skip: true };
+  if (limit < 0) { var un = c[1] - c[0]; return { ok: un <= -limit, actual: un + ' uncovered', need: 'at most ' + (-limit) + ' uncovered' }; }
+  var val = mode === 'nearest' ? rawPct(c[0], c[1]) : pct(c[0], c[1], 'floor');
+  return { ok: val >= limit, actual: fmtPct(c[0], c[1], mode), need: limit + '%' };
+}
+function checkThresholds(files, totals, th, mode) {
+  var global = [], perFile = [], any = false;
+  METRICS.forEach(function (m) {
+    var g = th.global[m[0]];
+    if (g != null) { any = true; var r = checkOne(totals[m[0]], g, mode); r.metric = m[1]; global.push(r); }
+  });
+  var limits = METRICS.filter(function (m) { return th.file[m[0]] != null; });
+  if (limits.length) {
+    any = true;
+    files.forEach(function (f) {
+      var fails = [];
+      limits.forEach(function (m) { var r = checkOne(f.c[m[0]], th.file[m[0]], mode); if (!r.skip && !r.ok) { r.metric = m[1]; fails.push(r); } });
+      if (fails.length) perFile.push({ file: f, fails: fails });
+    });
+  }
+  var pass = global.every(function (r) { return r.skip || r.ok; }) && !perFile.length;
+  return { any: any, pass: pass, global: global, perFile: perFile, perFileChecked: limits.length > 0 };
+}
+
+/* ---------- Compare two reports ---------- */
+// Paths are matched exactly first. For the rest, the differing leading folders are found by a vote
+// among files with the same name, then that prefix is swapped ("/home/ci/build/src/a.js" = "src/a.js").
+function matchPaths(aPaths, bPaths) {
+  var bSet = new Set(bPaths), map = new Map(), used = new Set(), pairs = [];
+  aPaths.forEach(function (p) { if (bSet.has(p)) { map.set(p, p); used.add(p); } });
+  // When some paths already match exactly, both sides use the same roots and the rest are really new or gone.
+  if (map.size) return { map: map, pairs: pairs };
+  for (var round = 0; round < 4; round++) {
+    var restA = aPaths.filter(function (p) { return !map.has(p); });
+    if (!restA.length) break;
+    var byBase = new Map();
+    bPaths.forEach(function (p) { if (used.has(p)) return; var k = baseName(p); if (!byBase.has(k)) byBase.set(k, []); byBase.get(k).push(p); });
+    var votes = new Map();
+    restA.forEach(function (p) {
+      var cands = byBase.get(baseName(p));
+      if (!cands) return;
+      var sa = p.split('/'), best = 0, bestQ = null, tie = false;
+      cands.forEach(function (q) {
+        var sb = q.split('/'), k = 0;
+        while (k < sa.length && k < sb.length && sa[sa.length - 1 - k] === sb[sb.length - 1 - k]) k++;
+        if (k > best) { best = k; bestQ = q; tie = false; } else if (k === best) tie = true;
+      });
+      if (!bestQ || tie) return;
+      var tail = sa.slice(sa.length - best).join('/').length;
+      var key = p.slice(0, p.length - tail) + '\u0000' + bestQ.slice(0, bestQ.length - tail);
+      votes.set(key, (votes.get(key) || 0) + 1);
+    });
+    var top = null, topN = 0;
+    votes.forEach(function (n, k) { if (n > topN) { topN = n; top = k; } });
+    if (top == null) break;
+    var pa = top.split('\u0000')[0], pb = top.split('\u0000')[1], hit = 0;
+    restA.forEach(function (p) {
+      if (p.slice(0, pa.length) !== pa) return;
+      var q = pb + p.slice(pa.length);
+      if (bSet.has(q) && !used.has(q)) { map.set(p, q); used.add(q); hit++; }
+    });
+    if (!hit) break;
+    pairs.push({ a: pa, b: pb, n: hit });
+  }
+  return { map: map, pairs: pairs };
+}
+function compareReports(after, before) {
+  var m = matchPaths(after.map(function (f) { return f.path; }), before.map(function (f) { return f.path; }));
+  var bBy = new Map(); before.forEach(function (f) { bBy.set(f.path, f); });
+  var matchedB = new Set(), rows = [], added = [];
+  after.forEach(function (f) {
+    var q = m.map.get(f.path);
+    if (q == null) { added.push(f); return; }
+    var o = bBy.get(q); matchedB.add(q);
+    var row = { file: f, old: o, dl: linePct(f) - linePct(o), dul: f.ul - o.ul, duf: f.uf - o.uf, dub: f.ub - o.ub, newly: null, sameShape: false };
+    if (f.detail && o.detail) {
+      // Line numbers can only be compared when both reports instrument the same set of lines.
+      var sa = sortedLines(f), sb = sortedLines(o);
+      row.sameShape = sa.length === sb.length && sa.every(function (x, i) { return x === sb[i]; });
+      if (row.sameShape) row.newly = sa.filter(function (ln) { return f.lines.get(ln) === 0 && o.lines.get(ln) > 0; });
+    }
+    rows.push(row);
+  });
+  var removed = before.filter(function (f) { return !matchedB.has(f.path); });
+  var dropped = rows.filter(function (r) { return r.dl < -1e-9 || r.dul > 0 || r.duf > 0 || r.dub > 0; })
+    .sort(function (x, y) { return y.dul - x.dul || x.dl - y.dl || cmp(x.file.disp, y.file.disp); });
+  var improved = rows.filter(function (r) { return dropped.indexOf(r) < 0 && (r.dl > 1e-9 || r.dul < 0 || r.duf < 0 || r.dub < 0); });
+  return { pairs: m.pairs, rows: rows, added: added, removed: removed, dropped: dropped, improved: improved, ta: totalsOf(after), tb: totalsOf(before) };
+}
+
+/* ---------- Unified diff ---------- */
+function unquoteGit(s) {
+  s = s.replace(/\t.*$/, '');
+  if (s.charAt(0) !== '"') return s;
+  var bytes = [], body = s.slice(1, s.lastIndexOf('"'));
+  for (var i = 0; i < body.length; i++) {
+    if (body[i] !== '\\') { var enc = new TextEncoder().encode(body[i]); for (var j = 0; j < enc.length; j++) bytes.push(enc[j]); continue; }
+    var n = body[++i], oct = /^[0-7]{3}/.exec(body.slice(i));
+    if (oct) { bytes.push(parseInt(oct[0], 8)); i += 2; }
+    else bytes.push(({ n: 10, t: 9, r: 13, '"': 34, '\\': 92 })[n] || n.charCodeAt(0));
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+function stripAB(p) { return p === '/dev/null' ? null : normPath(p.replace(/^[abciow]\//, '')); }
+// Returns one entry per file with the new-side line numbers of every added or changed line.
+function parseDiff(text) {
+  var rows = String(text || '').replace(/\r\n?/g, '\n').split('\n'), files = [], cur = null, oldLeft = 0, newLeft = 0, nl = 0, m;
+  function open() { cur = { oldPath: null, path: null, added: [], deleted: 0, status: 'modified', binary: false, hdr: false }; files.push(cur); }
+  for (var i = 0; i < rows.length; i++) {
+    var l = rows[i];
+    if (oldLeft > 0 || newLeft > 0) {
+      var ch = l.charAt(0);
+      if (ch === '+') { cur.added.push(nl++); newLeft--; continue; }
+      if (ch === '-') { cur.deleted++; oldLeft--; continue; }
+      if (ch === '\\') continue;
+      if (ch === ' ' || l === '') { nl++; oldLeft--; newLeft--; continue; }
+      oldLeft = newLeft = 0; // malformed hunk: fall through and read the line as a header
+    }
+    if (l.slice(0, 11) === 'diff --git ') {
+      open();
+      // "diff --git a/X b/X": the only place a path appears for a binary or mode-only change.
+      var rest = l.slice(11), half = (rest.length - 1) / 2;
+      if (half % 1 === 0 && rest.charAt(half) === ' ' && rest.slice(0, 2) === 'a/' && rest.slice(half + 1, half + 3) === 'b/' && rest.slice(2, half) === rest.slice(half + 3)) cur.path = normPath(rest.slice(2, half));
+      continue;
+    }
+    if ((m = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(l))) {
+      if (!cur) open();
+      oldLeft = m[1] == null ? 1 : +m[1]; nl = +m[2]; newLeft = m[3] == null ? 1 : +m[3];
+      continue;
+    }
+    if (l.slice(0, 4) === '--- ') { if (!cur || cur.hdr) open(); cur.hdr = true; cur.oldPath = stripAB(unquoteGit(l.slice(4))); if (cur.oldPath == null) cur.status = 'added'; continue; }
+    if (l.slice(0, 4) === '+++ ') { if (!cur) open(); cur.hdr = true; var p = stripAB(unquoteGit(l.slice(4))); if (p == null) { cur.status = 'deleted'; cur.path = ''; } else cur.path = p; continue; }
+    if (!cur) continue;
+    if (l.slice(0, 12) === 'rename from ') { cur.oldPath = normPath(unquoteGit(l.slice(12))); cur.status = 'renamed'; }
+    else if (l.slice(0, 10) === 'rename to ') { cur.path = normPath(unquoteGit(l.slice(10))); cur.status = 'renamed'; }
+    else if (l.slice(0, 13) === 'new file mode') cur.status = 'added';
+    else if (l.slice(0, 17) === 'deleted file mode') cur.status = 'deleted';
+    else if (l.slice(0, 13) === 'Binary files ' || l === 'GIT binary patch') cur.binary = true;
+  }
+  return files.filter(function (f) { return f.path != null || f.oldPath != null; });
+}
+// Changed lines that the report has no record for (blank lines, comments, declarations) are not counted.
+function diffCoverage(diffFiles, files) {
+  var out = { rows: [], missing: [], skipped: [], covered: 0, uncovered: 0, changed: 0 };
+  var live = diffFiles.filter(function (d) { return d.status !== 'deleted' && d.path && d.added.length; });
+  var m = matchPaths(live.map(function (d) { return d.path; }), files.map(function (f) { return f.path; }));
+  var by = new Map(); files.forEach(function (f) { by.set(f.path, f); });
+  out.pairs = m.pairs;
+  diffFiles.forEach(function (d) {
+    if (d.status === 'deleted' || !d.path) { out.skipped.push({ d: d, why: 'deleted' }); return; }
+    if (!d.added.length) { out.skipped.push({ d: d, why: d.binary ? 'binary' : d.status === 'renamed' ? 'renamed without changes' : d.deleted ? 'only deleted lines' : 'no changed lines' }); return; }
+    var f = m.map.has(d.path) ? by.get(m.map.get(d.path)) : null;
+    out.changed += d.added.length;
+    if (!f) { out.missing.push(d); return; }
+    if (!f.detail) { out.skipped.push({ d: d, why: 'the report has no line data for it' }); return; }
+    var cov = [], unc = [];
+    d.added.forEach(function (ln) { var h = f.lines.get(ln); if (h === undefined) return; if (h > 0) cov.push(ln); else unc.push(ln); });
+    out.covered += cov.length; out.uncovered += unc.length;
+    out.rows.push({ d: d, file: f, covered: cov, uncovered: unc, changed: d.added.length });
+  });
+  out.rows.sort(function (a, b) { return b.uncovered.length - a.uncovered.length || cmp(a.d.path, b.d.path); });
+  return out;
+}
+function listToRanges(a) {
+  var out = [];
+  a.forEach(function (n) { var last = out[out.length - 1]; if (last && last[1] === n - 1) last[1] = n; else out.push([n, n]); });
+  return out;
+}
+
+/* ---------- Findings ---------- */
+function findSuspects(files, mode) {
+  var all = totalsOf(files), out = [];
+  SUSPECT.forEach(function (g) {
+    var hit = files.filter(function (f) { return g.re.test(f.disp); });
+    if (!hit.length || hit.length === files.length) return;
+    var rest = totalsOf(files.filter(function (f) { return !g.re.test(f.disp); }));
+    out.push({ group: g, count: hit.length, lines: totalsOf(hit).l[1], before: fmtPct(all.l[0], all.l[1], mode), after: fmtPct(rest.l[0], rest.l[1], mode), dir: rawPct(rest.l[0], rest.l[1]) - rawPct(all.l[0], all.l[1]), example: hit[0].disp });
+  });
+  return out;
+}
+function summarize(files) {
+  var s = { zero: [], neverCalled: 0, neverCalledFiles: 0, unreached: 0, unreachedFiles: 0, dups: [], mismatch: [], summaryOnly: 0, lossy: 0 };
+  files.forEach(function (f) {
+    if (f.c.l && f.c.l[1] > 0 && f.c.l[0] === 0) s.zero.push(f);
+    if (f.uf) { s.neverCalled += f.uf; s.neverCalledFiles++; }
+    var u = 0; f.branches.forEach(function (b) { if (b.taken == null) u++; });
+    if (u) { s.unreached += u; s.unreachedFiles++; }
+    if (f.n > 1) s.dups.push(f);
+    if (f.mismatch.length) s.mismatch.push(f);
+    if (!f.detail) s.summaryOnly++;
+    if (f.lossy) s.lossy++;
+  });
+  return s;
+}
+
+/* ---------- Markdown ---------- */
+function mdCell(s) { return String(s).replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' '); }
+function mdCode(s) { return '`' + String(s).replace(/`/g, "'").replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ') + '`'; }
+function toMarkdown(files, totals, mode, limit) {
+  var out = ['## Coverage: what to test next', ''];
+  var t = [];
+  METRICS.forEach(function (m) { var c = totals[m[0]]; if (c && (m[0] !== 'l' || c[1])) t.push(m[1] + ' ' + fmtPct(c[0], c[1], mode) + ' (' + c[0] + '/' + c[1] + ')'); });
+  out.push(t.join(' · '), '');
+  var list = files.filter(function (f) { return f.ul || f.uf || f.ub; });
+  if (!list.length) { out.push('Nothing uncovered.'); return out.join('\n'); }
+  out.push('| File | Lines | Uncovered lines | Uncovered functions | Uncovered branches |', '| --- | ---: | --- | --- | --- |');
+  list.slice(0, limit || list.length).forEach(function (f) {
+    var r = uncoveredRanges(f), fn = f.fns.filter(function (x) { return !(x.hits > 0); }), br = branchLines(f);
+    out.push('| ' + mdCode(f.disp) + ' | ' + (f.c.l ? fmtPct(f.c.l[0], f.c.l[1], mode) : 'n/a') + ' | ' +
+      (f.ul ? f.ul + (r.length ? ': ' + fmtRanges(r, 12) : '') : '0') + ' | ' +
+      (f.uf ? f.uf + (fn.length ? ': ' + mdCell(fn.slice(0, 6).map(function (x) { return x.name + (x.line != null ? ' (' + x.line + ')' : ''); }).join(', ')) + (fn.length > 6 ? ' and ' + (fn.length - 6) + ' more' : '') : '') : '0') + ' | ' +
+      (f.ub ? f.ub + (br.length ? ' on line' + (br.length > 1 ? 's ' : ' ') + br.slice(0, 12).map(function (g) { return g.line; }).join(', ') + (br.length > 12 ? ' and ' + (br.length - 12) + ' more' : '') : '') : '0') + ' |');
+  });
+  if (limit && list.length > limit) out.push('', (list.length - limit) + ' more files have uncovered code.');
+  return out.join('\n');
+}
+
+/* ---------- Sample (an invented project) ---------- */
+var SAMPLE_SRC = "export function priceWithTax(amount, rate) {\n  if (rate < 0) {\n    throw new RangeError('rate must not be negative');\n  }\n  return round(amount * (1 + rate));\n}\n\nexport function applyDiscount(amount, code) {\n  if (code === 'WELCOME10') {\n    return round(amount * 0.9);\n  }\n  if (code === 'BULK25' && amount >= 500) {\n    return round(amount * 0.75);\n  }\n  return amount;\n}\n\nexport function shippingCost(weightKg, express) {\n  const base = weightKg <= 2 ? 4.5 : 4.5 + (weightKg - 2) * 1.2;\n  return express ? base * 2 : base;\n}\n\nfunction round(n) {\n  return Math.round(n * 100) / 100;\n}\n";
+var SAMPLE_PRICING = 'SF:src/services/pricing.js\nFN:1,priceWithTax\nFN:8,applyDiscount\nFN:18,shippingCost\nFN:23,round\nFNDA:8,priceWithTax\nFNDA:5,applyDiscount\nFNDA:0,shippingCost\nFNDA:10,round\nFNF:4\nFNH:3\nBRDA:2,0,0,0\nBRDA:2,0,1,8\nBRDA:9,1,0,2\nBRDA:9,1,1,3\nBRDA:12,2,0,0\nBRDA:12,2,1,3\nBRDA:12,3,0,3\nBRDA:12,3,1,1\nBRDA:19,4,0,-\nBRDA:19,4,1,-\nBRDA:20,5,0,-\nBRDA:20,5,1,-\nBRF:12\nBRH:6\nDA:2,8\nDA:3,0\nDA:5,8\nDA:9,5\nDA:10,2\nDA:12,3\nDA:13,0\nDA:15,3\nDA:19,0\nDA:20,0\nDA:24,10\nLF:11\nLH:7\nend_of_record\n';
+// path, line count, uncovered ranges, functions [name, line, hits], branches [line, block, branch, taken]
+var SAMPLE_FILES = [
+  ['src/server.js', 48, [[30, 41]], [['start', 4, 3], ['onError', 29, 0], ['shutdown', 43, 1]], [[12, 0, 0, 3], [12, 0, 1, 0], [30, 1, 0, '-'], [30, 1, 1, '-']]],
+  ['src/routes/orders.js', 164, [[52, 58], [91, 127], [150, 151]], [['listOrders', 8, 12], ['createOrder', 31, 9], ['cancelOrder', 88, 0], ['exportOrders', 96, 0], ['toRow', 140, 12]], [[35, 0, 0, 9], [35, 0, 1, 2], [52, 1, 0, 0], [52, 1, 1, 9], [91, 2, 0, '-'], [91, 2, 1, '-'], [150, 3, 0, 0], [150, 3, 1, 12]]],
+  ['src/routes/products.js', 72, [[64, 65]], [['listProducts', 5, 20], ['getProduct', 22, 14], ['updateProduct', 40, 4]], [[24, 0, 0, 14], [24, 0, 1, 3], [64, 1, 0, 0], [64, 1, 1, 4]]],
+  ['src/routes/refunds.js', 26, [[9, 22]], [['requestRefund', 3, 1], ['approveRefund', 14, 0]], [[5, 0, 0, 0], [5, 0, 1, 1], [9, 1, 0, '-'], [9, 1, 1, '-']]],
+  ['src/services/stock.js', 96, [[20, 21], [77, 80]], [['reserve', 6, 15], ['release', 34, 6], ['restock', 58, 2], ['auditTrail', 76, 0]], [[9, 0, 0, 15], [9, 0, 1, 1], [20, 1, 0, 0], [20, 1, 1, 15], [60, 2, 0, 2], [60, 2, 1, 2]]],
+  ['src/lib/retry.js', 31, [], [['retry', 1, 7], ['backoff', 22, 11]], [[7, 0, 0, 7], [7, 0, 1, 4], [14, 1, 0, 4], [14, 1, 1, 0]]],
+  ['src/lib/logger.js', 18, [[13, 14]], [['log', 2, 40], ['debug', 11, 0]], []],
+  ['src/config.js', 14, [[1, 14]], [['loadConfig', 3, 0]], [[5, 0, 0, '-'], [5, 0, 1, '-']]],
+  ['src/generated/schema.js', 412, [[40, 398]], [['validateOrder', 12, 30], ['validateProduct', 44, 0], ['validateRefund', 190, 0], ['validateStock', 301, 0]], []]
+];
+function sampleRecord(spec, prefix) {
+  var out = ['SF:' + prefix + spec[0]], i;
+  spec[3].forEach(function (f) { out.push('FN:' + f[1] + ',' + f[0]); });
+  spec[3].forEach(function (f) { out.push('FNDA:' + f[2] + ',' + f[0]); });
+  spec[4].forEach(function (b) { out.push('BRDA:' + b.join(',')); });
+  for (i = 1; i <= spec[1]; i++) {
+    if (i % 6 === 0) continue;
+    var un = spec[2].some(function (r) { return i >= r[0] && i <= r[1]; });
+    out.push('DA:' + i + ',' + (un ? 0 : 1 + (i * 7) % 5));
+  }
+  out.push('end_of_record');
+  return out.join('\n') + '\n';
+}
+function sampleReport(which) {
+  if (which === 'after') return 'TN:\n' + SAMPLE_FILES.map(function (s) { return sampleRecord(s, ''); }).join('') + SAMPLE_PRICING;
+  // The baseline: made on another machine (different absolute prefix), before refunds.js existed,
+  // when pricing.js had no shippingCost and orders.js had a test for cancelOrder.
+  var specs = SAMPLE_FILES.filter(function (s) { return s[0] !== 'src/routes/refunds.js'; }).map(function (s) {
+    if (s[0] !== 'src/routes/orders.js') return s;
+    return [s[0], s[1], [[52, 58], [96, 127], [150, 151]], s[3].map(function (f) { return f[0] === 'cancelOrder' ? ['cancelOrder', 88, 2] : f; }), s[4]];
+  });
+  var pricing = 'SF:/home/ci/build/main/src/services/pricing.js\nFN:1,priceWithTax\nFN:8,applyDiscount\nFN:15,round\nFNDA:8,priceWithTax\nFNDA:5,applyDiscount\nFNDA:10,round\nBRDA:2,0,0,0\nBRDA:2,0,1,8\nBRDA:9,1,0,2\nBRDA:9,1,1,3\nDA:2,8\nDA:3,0\nDA:5,8\nDA:9,5\nDA:10,2\nDA:12,3\nDA:16,10\nend_of_record\n';
+  return 'TN:\n' + specs.map(function (s) { return sampleRecord(s, '/home/ci/build/main/'); }).join('') + pricing;
+}
+var SAMPLE_DIFF = "diff --git a/README.md b/README.md\nindex 1b2c3d4..5e6f7a8 100644\n--- a/README.md\n+++ b/README.md\n@@ -10,3 +10,4 @@ Run the tests:\n \n     npm test\n \n+Refunds are handled in src/routes/refunds.js.\ndiff --git a/src/lib/log.js b/src/lib/logger.js\nsimilarity index 100%\nrename from src/lib/log.js\nrename to src/lib/logger.js\ndiff --git a/src/routes/refunds.js b/src/routes/refunds.js\nnew file mode 100644\nindex 0000000..4a5b6c7\n--- /dev/null\n+++ b/src/routes/refunds.js\n@@ -0,0 +1,26 @@\n" +
+  Array.from({ length: 26 }, function (_, i) { return '+// line ' + (i + 1) + ' of the new refunds route'; }).join('\n') +
+  "\ndiff --git a/src/services/pricing.js b/src/services/pricing.js\nindex 3f1c2aa..9b7d410 100644\n--- a/src/services/pricing.js\n+++ b/src/services/pricing.js\n@@ -9,7 +9,15 @@ export function applyDiscount(amount, code) {\n   if (code === 'WELCOME10') {\n     return round(amount * 0.9);\n   }\n+  if (code === 'BULK25' && amount >= 500) {\n+    return round(amount * 0.75);\n+  }\n   return amount;\n }\n \n+export function shippingCost(weightKg, express) {\n+  const base = weightKg <= 2 ? 4.5 : 4.5 + (weightKg - 2) * 1.2;\n+  return express ? base * 2 : base;\n+}\n+\n function round(n) {\n";
+
+/* === LOGIC END === */
+
+/* ---------- Helpers ---------- */
+var $ = function (id) { return document.getElementById(id); };
+function h(tag, props) {
+  var el = document.createElement(tag);
+  if (props) for (var k in props) {
+    var v = props[k];
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (var i = 2; i < arguments.length; i++) add(el, arguments[i]);
+  return el;
+}
+function add(el, c) {
+  if (c == null || c === false) return;
+  if (Array.isArray(c)) { c.forEach(function (x) { add(el, x); }); return; }
+  el.append(c.nodeType ? c : String(c));
+}
+function code(t) { return h('code', { text: t }); }
+function num(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+function plural(n, one, many) { return num(n) + ' ' + (n === 1 ? one : many || one + 's'); }
+
+/* ---------- State ---------- */
+var SLOTS = ['main', 'base'];
+var state = {
+  slot: { main: { reports: [], names: [], fromFiles: false }, base: { reports: [], names: [], fromFiles: false } },
+  diff: [], sources: new Map(), sort: 'ul', view: 'list', filter: '', shown: 100, selected: null, open: null,
+  th: { global: {}, file: {} }, mdLimit: 20, timing: null
+};
+var view = null; // derived data for the current inputs
+function mode() { return $('rounding').value; }
+
+function recompute() {
+  var t0 = performance.now();
+  var ex = excluder($('exclude').value);
+  function build(slot) {
+    var m = mergeReports(state.slot[slot].reports);
+    m.all = m.files;
+    m.files = m.files.filter(function (f) { return !ex(f.disp); });
+    m.excluded = m.all.length - m.files.length;
+    return m;
+  }
+  var main = build('main'), base = state.slot.base.reports.length ? build('base') : null;
+  view = { main: main, base: base, totals: totalsOf(main.files), sum: summarize(main.files) };
+  view.hasReport = state.slot.main.reports.length > 0;
+  view.compare = base ? compareReports(main.files, base.files) : null;
+  view.diff = state.diff.length ? diffCoverage(state.diff, main.files) : null;
+  if (state.selected && !main.files.some(function (f) { return f.path === state.selected; })) state.selected = null;
+  state.timing = state.timing || {};
+  state.timing.analyze = performance.now() - t0;
+  var t1 = performance.now();
+  render();
+  state.timing.render = performance.now() - t1;
+  var tm = $('timing'); if (tm) tm.textContent = timingText();
+}
+function timingText() {
+  var t = state.timing || {};
+  return (t.parse != null ? 'Parsed in ' + t.parse.toFixed(0) + ' ms, ' : '') + 'analysed in ' + (t.analyze || 0).toFixed(0) + ' ms, drawn in ' + (t.render || 0).toFixed(0) + ' ms.';
+}
+
+/* ---------- Render ---------- */
+function render() {
+  var out = $('out'); out.textContent = '';
+  if (!view.hasReport) {
+    out.append(h('div', { class: 'note', style: 'margin-top:24px' }, h('b', { text: 'Drop a coverage report to start' }), 'Or load the sample. lcov.info is written by Vitest, Jest, c8, nyc and the Node test runner (reporter "lcov"), and by most tools for other languages.'));
+    return;
+  }
+  var M = view.main, md = mode();
+  out.append(h('h2', { class: 'sec', text: 'Totals' }));
+  var cards = h('div', { class: 'cards' });
+  METRICS.forEach(function (m) {
+    var c = view.totals[m[0]];
+    if (!c) return;
+    cards.append(h('div', { class: 'card' }, h('div', { class: 'k', text: m[1] }), h('div', { class: 'v', text: c[1] ? fmtPct(c[0], c[1], md) : 'none' }),
+      h('div', { class: 'd', text: num(c[0]) + ' of ' + num(c[1]) + ' covered, ' + num(c[1] - c[0]) + ' not' }), meter(c)));
+  });
+  out.append(cards);
+  var fmt = M.formats, rule;
+  if (fmt.indexOf('lcov') >= 0 && fmt.length === 1) rule = 'Counted from the lcov records: a line is each DA record and is covered when its hit count is above 0; a function is each FN record, covered when its FNDA count is above 0; a branch is each BRDA record, covered when its taken count is above 0. A taken count of "-" means the block holding the branch never ran; it counts as not covered. The summary records (LF, LH, FNF, FNH, BRF, BRH) are not used. lcov has no statement count.';
+  else if (fmt.indexOf('istanbul-summary') >= 0 && fmt.length === 1) rule = 'Counted by adding up the covered and total numbers of each file in the summary. This file has no per line data.';
+  else if (fmt.indexOf('istanbul-final') >= 0 && fmt.length === 1) rule = 'Counted the way Istanbul does: statements from "s", functions from "f", every branch path in "b". A line is each line on which a statement starts, and its hit count is the highest count of those statements.';
+  else rule = 'Reports in different formats were merged. Each file is counted by the rules of the format it came from.';
+  out.append(h('p', { class: 'hint' }, rule, ' ', plural(M.files.length, 'file'), M.excluded ? ', ' + num(M.excluded) + ' more excluded' : '', M.root ? [' Common folder removed from paths: ', code(M.root)] : '', M.bad ? ' ' + plural(M.bad, 'line') + ' in the report could not be read and were skipped.' : '', ' ', h('span', { id: 'timing', text: timingText() })));
+
+  renderFindings(out);
+  renderThresholds(out);
+  renderFiles(out);
+  out.append(h('div', { id: 'detail' }));
+  renderDetail();
+  if (view.compare) renderCompare(out);
+  if (view.diff) renderDiff(out);
+  renderExport(out);
+}
+function meter(c) { var i = h('i'); i.style.width = (c[1] ? c[0] / c[1] * 100 : 100) + '%'; return h('div', { class: 'meter' }, i); }
+function mini(c) { var i = h('i'); i.style.width = (c && c[1] ? c[0] / c[1] * 100 : 100) + '%'; return h('span', { class: 'mini', 'aria-hidden': 'true' }, i); }
+function names(list, max) { return list.slice(0, max).map(function (f) { return f.disp; }).join(', ') + (list.length > max ? ' and ' + (list.length - max) + ' more' : ''); }
+
+function renderFindings(out) {
+  var s = view.sum, notes = [], md = mode(), M = view.main;
+  if (!M.files.length) notes.push(['warn', 'The report has no files', M.excluded ? 'Every file is excluded by the pattern above.' : 'It parsed, but holds no file records. An empty report usually means the tests ran without coverage turned on, or every file was filtered out.']);
+  if (s.summaryOnly) notes.push(['warn', plural(s.summaryOnly, 'file has', 'files have') + ' totals only', 'There is no per line data for them, so uncovered ranges, the source view and diff coverage are not available. Use lcov.info or coverage-final.json for those.']);
+  if (s.zero.length) notes.push(['bad', plural(s.zero.length, 'file') + ' at 0%', 'Loaded but never executed, or added to the report without running: ' + names(s.zero, 5) + '.']);
+  if (s.neverCalled) notes.push(['warn', plural(s.neverCalled, 'function') + ' never called', 'In ' + plural(s.neverCalledFiles, 'file') + '. Sort by uncovered functions to see where; a function that is never called is usually the cheapest thing to test next.']);
+  if (s.unreached) notes.push(['warn', plural(s.unreached, 'branch', 'branches') + ' recorded but never evaluated', 'In ' + plural(s.unreachedFiles, 'file') + ', the taken count is "-": the code around the branch never ran, so neither side was tried. They count as not covered.']);
+  if (s.dups.length) notes.push(['info', plural(s.dups.length, 'file appears', 'files appear') + ' more than once', 'This is normal for merged reports. Hit counts were added per line, per function and per branch, so a line is covered if any of the runs executed it: ' + names(s.dups, 5) + '.' + (s.lossy ? ' Where one copy had totals only, the copy with line data was kept.' : '')]);
+  if (s.mismatch.length) notes.push(['warn', plural(s.mismatch.length, 'file has', 'files have') + ' summary records that disagree with the detail records', 'For example ' + s.mismatch[0].disp + ': ' + s.mismatch[0].mismatch.join('; ') + '. This page counts the detail records.']);
+  findSuspects(M.files, md).forEach(function (x) {
+    notes.push(['warn', x.group.label + ' in the report: ' + plural(x.count, 'file') + ', ' + plural(x.lines, 'line'),
+      ['For example ', code(x.example), '. Without them, line coverage goes from ' + x.before + ' to ' + x.after + (x.dir > 0 ? ', so they pull the total down.' : x.dir < 0 ? ', so they push the total up.' : '.'), h('br'),
+        h('button', { class: 'btn sm', type: 'button', onclick: function () { var e = $('exclude'); e.value = (e.value.trim() ? e.value.trim().replace(/,\s*$/, '') + ', ' : '') + x.group.add; recompute(); } }, 'Exclude them')]]);
+  });
+  notes.push(['info', 'What a report cannot show', 'Most tools only list files that were loaded while the tests ran. A source file that no test imports is missing from the report, not listed at 0%, unless the tool is set to include all files (for example "all" in c8 and nyc, "include" in Vitest, "collectCoverageFrom" in Jest).']);
+  out.append(h('h2', { class: 'sec', text: 'Worth knowing' }));
+  out.append(h('div', { class: 'notes' }, notes.map(function (n) { return h('div', { class: 'note ' + (n[0] === 'info' ? '' : n[0]) }, h('b', { text: n[1] }), n[2]); })));
+}
+
+function renderThresholds(out) {
+  out.append(h('h2', { class: 'sec', text: 'Threshold check' }));
+  var box = h('div', { class: 'panel' });
+  var grid = h('div', { class: 'thr' }, h('span'), METRICS.map(function (m) { return h('span', { class: 'hd', text: m[1] }); }));
+  [['global', 'All files'], ['file', 'Each file']].forEach(function (row) {
+    grid.append(h('span', { text: row[1] }));
+    METRICS.forEach(function (m) {
+      var cur = state.th[row[0]][m[0]];
+      grid.append(h('input', { type: 'number', step: 'any', inputmode: 'decimal', 'aria-label': row[1] + ', ' + m[1] + ' threshold', placeholder: '-', value: cur == null ? null : String(cur),
+        oninput: function (e) { var v = e.target.value.trim(); if (v === '' || isNaN(+v)) delete state.th[row[0]][m[0]]; else state.th[row[0]][m[0]] = +v; drawThreshold(res); } }));
+    });
+  });
+  var res = h('div', { style: 'margin-top:10px' });
+  box.append(grid, h('p', { class: 'hint', text: 'A number is the lowest percent allowed. A negative number is the most uncovered items allowed (-10 means at most 10 uncovered), as in Jest and Vitest. Empty means not checked.' }), res);
+  out.append(box);
+  drawThreshold(res);
+}
+function drawThreshold(res) {
+  res.textContent = '';
+  var md = mode(), r = checkThresholds(view.main.files, view.totals, state.th, md);
+  if (!r.any) return;
+  res.append(h('p', { style: 'margin:0 0 6px' }, h('span', { class: 'pill ' + (r.pass ? 'ok' : 'bad'), text: r.pass ? 'PASS' : 'FAIL' }), ' ', r.pass ? 'A CI gate with these thresholds would pass.' : 'A CI gate with these thresholds would fail.'));
+  var ul = h('div', { class: 'notes' });
+  r.global.forEach(function (g) {
+    if (g.skip) { ul.append(h('div', { class: 'note' }, g.metric + ': this report has no ' + g.metric.toLowerCase() + ' data, so it is not checked.')); return; }
+    ul.append(h('div', { class: 'note ' + (g.ok ? 'ok' : 'bad') }, g.metric + ' for all files: ' + g.actual + ', needs ' + g.need + '. ' + (g.ok ? 'Pass.' : 'Fail.')));
+  });
+  if (r.perFileChecked) {
+    if (!r.perFile.length) ul.append(h('div', { class: 'note ok', text: 'Every file meets the per file thresholds.' }));
+    else {
+      var tb = h('tbody');
+      r.perFile.slice(0, 200).forEach(function (x) {
+        tb.append(h('tr', null, h('td', null, fileLink(x.file)), h('td', { text: x.fails.map(function (f) { return f.metric + ' ' + f.actual + ' (needs ' + f.need + ')'; }).join(', ') })));
+      });
+      ul.append(h('div', { class: 'note bad' }, h('b', { text: plural(r.perFile.length, 'file fails', 'files fail') + ' the per file thresholds' }), r.perFile.length > 200 ? 'The first 200 are listed.' : null),
+        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'File' }), h('th', { text: 'Below the threshold' }))), tb)));
+    }
+  }
+  res.append(ul);
+  if (md === 'floor') res.append(h('p', { class: 'hint', text: 'Compared after rounding down to two decimals, as Istanbul based tools do: 79.999% is 79.99% and fails an 80 threshold.' }));
+  else res.append(h('p', { class: 'hint', text: 'Compared without rounding, as the Node test runner does: 79.999% prints as 80.00 but still fails an 80 threshold.' }));
+}
+
+function fileLink(f, short) {
+  return h('button', { class: 'link', type: 'button', text: short ? baseName(f.disp) : f.disp, title: short ? f.disp : null, onclick: function () { selectFile(f.path, true); } });
+}
+function selectFile(path, scroll) {
+  state.selected = path; renderDetail(); markSelected();
+  if (scroll) { var d = $('detail'); if (d.scrollIntoView) d.scrollIntoView({ block: 'start' }); var hd = d.querySelector('h2'); if (hd) hd.focus(); }
+}
+function markSelected() {
+  var rows = document.querySelectorAll('#filesBody tr');
+  for (var i = 0; i < rows.length; i++) rows[i].classList.toggle('sel', rows[i].dataset.path === state.selected);
+}
+
+function renderFiles(out) {
+  out.append(h('h2', { class: 'sec', text: 'Files: what to test next' }));
+  var sort = h('select', { class: 's', 'aria-label': 'Sort files by', onchange: function (e) { state.sort = e.target.value; state.shown = 100; drawFiles(); } },
+    [['ul', 'Most uncovered lines'], ['ub', 'Most uncovered branches'], ['uf', 'Most uncovered functions'], ['pct', 'Lowest line percent'], ['path', 'Path']].map(function (o) { return h('option', { value: o[0], selected: state.sort === o[0], text: o[1] }); }));
+  var bList = h('button', { class: 'btn', type: 'button', 'aria-pressed': String(state.view === 'list'), onclick: function () { setView('list'); } }, 'Ranked list');
+  var bTree = h('button', { class: 'btn', type: 'button', 'aria-pressed': String(state.view === 'tree'), onclick: function () { setView('tree'); } }, 'Folder tree');
+  function setView(v) { state.view = v; bList.setAttribute('aria-pressed', String(v === 'list')); bTree.setAttribute('aria-pressed', String(v === 'tree')); drawFiles(); }
+  var filter = h('input', { class: 's', type: 'search', placeholder: 'Filter by path', 'aria-label': 'Filter files by path', value: state.filter || null, style: 'flex:1 1 160px;max-width:280px',
+    oninput: function (e) { state.filter = e.target.value; state.shown = 100; drawFiles(); } });
+  out.append(h('div', { class: 'bar', style: 'margin:0 0 10px' }, bList, bTree, h('label', { style: 'font-size:14px' }, 'Sort: ', sort), filter));
+  out.append(h('div', { class: 'scroll' }, h('table', null,
+    h('thead', null, h('tr', null, h('th', { text: 'File' }), h('th', { class: 'n', text: 'Lines' }), h('th', { class: 'n', text: 'Uncovered lines' }), h('th', { class: 'n', text: 'Uncovered functions' }), h('th', { class: 'n', text: 'Uncovered branches' }), view.totals.s ? h('th', { class: 'n', text: 'Statements' }) : null)),
+    h('tbody', { id: 'filesBody' }))), h('div', { id: 'filesMore', class: 'prow' }));
+  out.append(h('p', { class: 'hint', text: 'The default order is by uncovered lines, not by percent: a file at 40% with 12 lines matters less than a file at 85% with 300 uncovered lines.' }));
+  drawFiles();
+}
+function cells(c, ul, uf, ub, fc, bc, sc) {
+  var md = mode();
+  return [
+    h('td', { class: 'n' }, c ? [fmtPct(c[0], c[1], md), mini(c)] : 'n/a'),
+    h('td', { class: 'n' }, c ? [num(ul), h('span', { class: 'sub', text: ' of ' + num(c[1]) })] : 'n/a'),
+    h('td', { class: 'n' }, num(uf), h('span', { class: 'sub', text: ' of ' + num(fc[1]) })),
+    h('td', { class: 'n' }, num(ub), h('span', { class: 'sub', text: ' of ' + num(bc[1]) })),
+    view.totals.s ? h('td', { class: 'n', text: sc ? fmtPct(sc[0], sc[1], md) : 'n/a' }) : null
+  ];
+}
+function fileRow(f, depth, short) {
+  var td = h('td', null, fileLink(f, short));
+  if (depth) td.style.paddingLeft = (10 + depth * 18) + 'px';
+  return h('tr', { 'data-path': f.path, class: f.path === state.selected ? 'sel' : null }, td, cells(f.c.l, f.ul, f.uf, f.ub, f.c.f, f.c.b, f.c.s));
+}
+function refocus(dir) {
+  var b = document.querySelectorAll('#filesBody button[data-dir]');
+  for (var i = 0; i < b.length; i++) if (b[i].getAttribute('data-dir') === dir) { b[i].focus(); return; }
+}
+function drawFiles() {
+  var body = $('filesBody'), more = $('filesMore');
+  if (!body) return;
+  body.textContent = ''; more.textContent = '';
+  var q = state.filter.trim().toLowerCase();
+  var list = view.main.files.filter(function (f) { return !q || f.disp.toLowerCase().indexOf(q) >= 0; });
+  var by = SORTS[state.sort];
+  if (!list.length) { body.append(h('tr', null, h('td', { colspan: '6', text: view.main.files.length ? 'No file matches the filter.' : 'No files.' }))); return; }
+  if (state.view === 'list') {
+    list.sort(by);
+    var frag = document.createDocumentFragment();
+    list.slice(0, state.shown).forEach(function (f) { frag.append(fileRow(f, 0)); });
+    body.append(frag);
+    if (list.length > state.shown) more.append(h('span', { text: 'Showing ' + num(state.shown) + ' of ' + num(list.length) + ' files.' }),
+      h('button', { class: 'btn sm', type: 'button', onclick: function () { state.shown += 200; drawFiles(); } }, 'Show 200 more'),
+      h('button', { class: 'btn sm', type: 'button', onclick: function () { state.shown = list.length; drawFiles(); } }, 'Show all'));
+    return;
+  }
+  var root = buildTree(list), frag2 = document.createDocumentFragment(), rows = 0;
+  if (!state.open) { state.open = new Set(); root.dirs.forEach(function (d) { state.open.add(d.path); }); }
+  (function walk(n, depth) {
+    var dirs = Array.from(n.dirs.values()).sort(function (a, b) { return (b.c.l[1] - b.c.l[0]) - (a.c.l[1] - a.c.l[0]) || cmp(a.name, b.name); });
+    dirs.forEach(function (d) {
+      var open = state.open.has(d.path) || !!q;
+      var btn = h('button', { class: 'fold', type: 'button', 'aria-expanded': String(open), 'data-dir': d.path, onclick: function () { if (state.open.has(d.path)) state.open.delete(d.path); else state.open.add(d.path); drawFiles(); refocus(d.path); } },
+        (open ? '\u25BE ' : '\u25B8 ') + d.name + '/');
+      var td = h('td', null, btn, h('span', { class: 'sub', text: '  ' + plural(d.count, 'file') }));
+      td.style.paddingLeft = (10 + depth * 18) + 'px';
+      frag2.append(h('tr', null, td, cells(d.c.l, d.c.l[1] - d.c.l[0], d.c.f[1] - d.c.f[0], d.c.b[1] - d.c.b[0], d.c.f, d.c.b, d.c.s)));
+      rows++;
+      if (open) walk(d, depth + 1);
+    });
+    n.files.slice().sort(by).forEach(function (f) { if (rows < 5000) { frag2.append(fileRow(f, depth, !q)); rows++; } });
+  })(root, 0);
+  body.append(frag2);
+  more.append(h('button', { class: 'btn sm', type: 'button', onclick: function () { (function all(n) { n.dirs.forEach(function (d) { state.open.add(d.path); all(d); }); })(root); drawFiles(); } }, 'Expand all'),
+    h('button', { class: 'btn sm', type: 'button', onclick: function () { state.open = new Set(); drawFiles(); } }, 'Collapse all'));
+}
+
+/* ---------- One file ---------- */
+function findSource(f) {
+  if (state.sources.has(f.path)) return state.sources.get(f.path);
+  var name = baseName(f.path), same = view.main.files.filter(function (x) { return baseName(x.path) === name; });
+  // A dropped source file only carries its name, so it is used when exactly one file in the report has that name.
+  if (same.length === 1 && state.sources.has('name:' + name)) return state.sources.get('name:' + name);
+  return null;
+}
+function renderDetail() {
+  var box = $('detail'); if (!box) return;
+  box.textContent = '';
+  var f = state.selected && view.main.files.filter(function (x) { return x.path === state.selected; })[0];
+  if (!f) { box.append(h('p', { class: 'hint', text: 'Choose a file in the table to see its uncovered lines, functions and branches.' })); return; }
+  var md = mode();
+  box.append(h('h2', { class: 'sec', tabindex: '-1', style: 'overflow-wrap:anywhere' }, 'File: ', h('span', { class: 'mono', text: f.disp })));
+  var p = h('div', { class: 'panel kv' });
+  box.append(p);
+  var line = [];
+  METRICS.forEach(function (m) { var c = f.c[m[0]]; if (c) line.push(m[1] + ' ' + (c[1] ? fmtPct(c[0], c[1], md) : 'none') + ' (' + num(c[0]) + '/' + num(c[1]) + ')'); });
+  p.append(h('div', null, line.join(' · '), f.n > 1 ? ' · merged from ' + f.n + ' records' : ''));
+  if (!f.detail) { p.append(h('div', { class: 'hint', text: 'This file has totals only. There is no per line data to show.' })); return; }
+  var ranges = uncoveredRanges(f);
+  p.append(h('div', null, h('h3', { text: 'Uncovered lines (' + num(f.ul) + ')' }), h('div', { class: 'mono', text: ranges.length ? fmtRanges(ranges) : 'None.' }),
+    ranges.length ? h('div', { class: 'hint', text: 'A range runs until the next executed line, so blank and comment lines inside it do not split it.' }) : null));
+  var fns = f.fns.filter(function (x) { return !(x.hits > 0); });
+  p.append(h('div', null, h('h3', { text: 'Functions never called (' + num(fns.length) + ' of ' + num(f.fns.length) + ')' }),
+    h('div', { class: 'mono' }, fns.length ? fns.map(function (x, i) { return [i ? ', ' : '', h('span', { text: x.name }), x.line != null ? ' (line ' + x.line + ')' : '']; }) : 'None.')));
+  var bl = branchLines(f);
+  var bdiv = h('div', null, h('h3', { text: 'Branches not taken (' + num(f.ub) + ' of ' + num(f.c.b[1]) + ')' }));
+  if (!bl.length) bdiv.append(h('div', { class: 'mono', text: f.c.b[1] ? 'None.' : 'This file has no branch records.' }));
+  else {
+    var tb = h('tbody');
+    bl.slice(0, 500).forEach(function (g) {
+      tb.append(h('tr', null, h('td', { class: 'n', text: g.line == null ? '?' : String(g.line) }),
+        h('td', null, h('span', { class: 'pill ' + (g.taken ? 'warn' : 'bad'), text: g.taken ? 'partial' : 'none taken' }), ' ' + g.taken + ' of ' + g.total + ' taken'),
+        h('td', { text: g.untaken.map(branchLabel).join('; ') })));
+    });
+    bdiv.append(h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', { class: 'n', text: 'Line' }), h('th', { text: 'State' }), h('th', { text: 'Which ones' }))), tb)),
+      h('div', { class: 'hint', text: '"Not taken" means the condition ran but never went this way. "Never reached" means the code holding it never ran. Block and branch are the numbers from the report; how they map to if, else or ?: depends on the tool.' }));
+  }
+  p.append(bdiv);
+
+  var src = findSource(f);
+  var pick = h('input', { type: 'file', hidden: true, id: 'srcPick', onchange: function (e) { var file = e.target.files[0]; if (file) file.text().then(function (t) { state.sources.set(f.path, t); renderDetail(); }); } });
+  var sdiv = h('div', null, h('h3', { text: 'Source and hit counts' }), h('div', { class: 'prow', style: 'margin-top:0' }, h('label', { class: 'btn sm', for: 'srcPick', tabindex: '0', role: 'button', onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick.click(); } } }, src == null ? 'Add the source file' : 'Use another source file'), pick,
+    h('span', { text: src == null ? 'Optional. Without it, hit counts are listed per line.' : 'Green: executed. Red: not executed. Yellow: executed, but a branch on the line was not taken.' })));
+  p.append(sdiv);
+  var partial = new Set(); bl.forEach(function (g) { partial.add(g.line); });
+  var tbody = h('tbody'), table = h('table', { class: 'src' }, tbody);
+  if (src != null) {
+    var rows = src.replace(/\r\n?/g, '\n').split('\n');
+    if (rows.length && rows[rows.length - 1] === '') rows.pop();
+    var maxLn = sortedLines(f).length ? f.sorted[f.sorted.length - 1] : 0;
+    if (maxLn > rows.length) sdiv.append(h('div', { class: 'err', text: 'This source has ' + rows.length + ' lines but the report has data for line ' + maxLn + '. It is probably a different version of the file.' }));
+    rows.slice(0, 20000).forEach(function (text, i) {
+      var ln = i + 1, hits = f.lines.get(ln);
+      var cls = hits === undefined ? null : hits === 0 ? 'u' : partial.has(ln) ? 'p' : 'c';
+      tbody.append(h('tr', { class: cls }, h('td', { class: 'ln', text: String(ln) }), h('td', { class: 'hc', text: hits === undefined ? '' : hits + 'x', title: hits === undefined ? 'Not instrumented' : cls === 'u' ? 'Not executed' : cls === 'p' ? 'Executed ' + hits + ' times, a branch was not taken' : 'Executed ' + hits + ' times' }), h('td', { text: text })));
+    });
+    sdiv.append(h('div', { class: 'scroll srcbox', tabindex: '0', role: 'region', 'aria-label': 'Source with coverage' }, table));
+  } else {
+    var det = h('details', null, h('summary', { text: 'Hit counts for the ' + plural(f.c.l[1], 'instrumented line') }));
+    det.addEventListener('toggle', function () {
+      if (!det.open || tbody.childNodes.length) return;
+      sortedLines(f).slice(0, 20000).forEach(function (ln) {
+        var hits = f.lines.get(ln), cls = hits === 0 ? 'u' : partial.has(ln) ? 'p' : 'c';
+        tbody.append(h('tr', { class: cls }, h('td', { class: 'ln', text: String(ln) }), h('td', { class: 'hc', text: hits + 'x' }), h('td', { text: cls === 'u' ? 'not executed' : cls === 'p' ? 'executed, a branch was not taken' : '' })));
+      });
+      det.append(h('div', { class: 'scroll srcbox', tabindex: '0', role: 'region', 'aria-label': 'Hit counts per line' }, table));
+    });
+    sdiv.append(det);
+  }
+}
+
+/* ---------- Compare ---------- */
+function delta(v, unit, goodUp) {
+  var s = (v > 0 ? '+' : v < 0 ? '\u2212' : '') + (unit === '%' ? Math.abs(v).toFixed(2) + ' pt' : num(Math.abs(v)));
+  var good = v === 0 ? null : (v > 0) === goodUp;
+  return h('span', { class: 'delta ' + (good == null || Math.abs(v) < 0.005 && unit === '%' ? '' : good ? 'up' : 'down'), text: s });
+}
+function renderCompare(out) {
+  var c = view.compare, md = mode();
+  out.append(h('h2', { class: 'sec', text: 'Compared with the baseline' }));
+  var tb = h('tbody');
+  METRICS.forEach(function (m) {
+    var a = c.ta[m[0]], b = c.tb[m[0]];
+    if (!a || !b) return;
+    tb.append(h('tr', null, h('td', { text: m[1] }), h('td', { class: 'n', text: fmtPct(b[0], b[1], md) + ' (' + num(b[0]) + '/' + num(b[1]) + ')' }), h('td', { class: 'n', text: fmtPct(a[0], a[1], md) + ' (' + num(a[0]) + '/' + num(a[1]) + ')' }),
+      h('td', { class: 'n' }, delta(pct(a[0], a[1], md) - pct(b[0], b[1], md), '%', true)), h('td', { class: 'n' }, delta((a[1] - a[0]) - (b[1] - b[0]), '', false))));
+  });
+  out.append(h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Totals' }), h('th', { class: 'n', text: 'Baseline' }), h('th', { class: 'n', text: 'Now' }), h('th', { class: 'n', text: 'Change' }), h('th', { class: 'n', text: 'Uncovered' }))), tb)));
+  var hint = [plural(c.rows.length, 'file') + ' matched, ' + num(c.added.length) + ' new, ' + num(c.removed.length) + ' gone, ' + num(c.improved.length) + ' improved.'];
+  c.pairs.forEach(function (p) { hint.push(' Paths matched by treating ', code(p.a || '(no prefix)'), ' in this report as ', code(p.b || '(no prefix)'), ' in the baseline (' + plural(p.n, 'file') + ').'); });
+  out.append(h('p', { class: 'hint' }, hint));
+  var notes = h('div', { class: 'notes', style: 'margin-top:10px' });
+  if (!c.dropped.length) notes.append(h('div', { class: 'note ok', text: 'No matched file lost coverage.' }));
+  else {
+    var t2 = h('tbody');
+    c.dropped.slice(0, 200).forEach(function (r) {
+      var nu;
+      if (r.newly && r.newly.length) nu = 'Lines that were covered before: ' + fmtRanges(listToRanges(r.newly), 12);
+      else if (r.newly) nu = r.dul > 0 ? 'No previously covered line lost coverage.' : '';
+      else if (r.file.detail && r.old.detail) nu = 'The file changed, so line numbers cannot be compared.';
+      else nu = '';
+      t2.append(h('tr', null, h('td', null, fileLink(r.file)),
+        h('td', { class: 'n', text: fmtPct(r.old.c.l[0], r.old.c.l[1], md) + ' to ' + fmtPct(r.file.c.l[0], r.file.c.l[1], md) }),
+        h('td', { class: 'n' }, delta(r.dul, '', false)), h('td', { class: 'n' }, delta(r.duf, '', false)), h('td', { class: 'n' }, delta(r.dub, '', false)), h('td', { text: nu })));
+    });
+    notes.append(h('div', { class: 'note bad' }, h('b', { text: plural(c.dropped.length, 'file') + ' lost coverage' }), 'A lower line percent, or more uncovered lines, functions or branches than in the baseline.'),
+      h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'File' }), h('th', { class: 'n', text: 'Lines' }), h('th', { class: 'n', text: 'Uncovered lines' }), h('th', { class: 'n', text: 'Functions' }), h('th', { class: 'n', text: 'Branches' }), h('th', { text: 'Newly uncovered' }))), t2)));
+  }
+  var limit = state.th.file.l != null && state.th.file.l > 0 ? state.th.file.l : state.th.global.l != null && state.th.global.l > 0 ? state.th.global.l : 80;
+  var low = c.added.filter(function (f) { return f.c.l && pct(f.c.l[0], f.c.l[1], 'floor') < limit; }).sort(SORTS.ul);
+  if (c.added.length) {
+    notes.append(h('div', { class: 'note ' + (low.length ? 'warn' : 'ok') }, h('b', { text: plural(c.added.length, 'new file') + ', ' + num(low.length) + ' below ' + limit + '% lines' }),
+      low.length ? low.slice(0, 50).map(function (f, i) { return [i ? ', ' : '', fileLink(f), ' ' + fmtPct(f.c.l[0], f.c.l[1], md) + ' (' + num(f.ul) + ' uncovered)']; }) : 'All new files are at or above it.',
+      h('div', { class: 'hint', text: 'The limit is the line threshold from the threshold check, or 80% when none is set.' })));
+  }
+  if (c.removed.length) notes.append(h('div', { class: 'note' }, h('b', { text: plural(c.removed.length, 'file') + ' only in the baseline' }), 'Deleted, renamed, or no longer loaded by any test: ' + c.removed.slice(0, 8).map(function (f) { return f.disp; }).join(', ') + (c.removed.length > 8 ? ' and ' + (c.removed.length - 8) + ' more' : '') + '.'));
+  out.append(notes);
+}
+
+/* ---------- Diff coverage ---------- */
+function renderDiff(out) {
+  var d = view.diff, total = d.covered + d.uncovered;
+  out.append(h('h2', { class: 'sec', text: 'Diff coverage' }));
+  var cards = h('div', { class: 'cards' });
+  cards.append(h('div', { class: 'card' }, h('div', { class: 'k', text: 'Changed lines covered' }), h('div', { class: 'v', text: total ? fmtPct(d.covered, total, mode()) : 'none' }),
+    h('div', { class: 'd', text: num(d.covered) + ' of ' + num(total) + ' executable changed lines' }), total ? meter([d.covered, total]) : null));
+  cards.append(h('div', { class: 'card' }, h('div', { class: 'k', text: 'Changed lines not covered' }), h('div', { class: 'v', text: num(d.uncovered) }), h('div', { class: 'd', text: 'in ' + plural(d.rows.filter(function (r) { return r.uncovered.length; }).length, 'file') })));
+  cards.append(h('div', { class: 'card' }, h('div', { class: 'k', text: 'Changed files not in the report' }), h('div', { class: 'v', text: num(d.missing.length) }), h('div', { class: 'd', text: plural(d.missing.reduce(function (n, x) { return n + x.added.length; }, 0), 'added line') + ', not counted' })));
+  out.append(cards);
+  out.append(h('p', { class: 'hint', text: 'Of the ' + plural(d.changed, 'added or changed line') + ' in the diff, only lines the report has a record for are counted. Blank lines, comments and lines the tool does not instrument are left out, and deleted lines have nothing to cover.' }));
+  if (d.rows.length) {
+    var tb = h('tbody');
+    d.rows.forEach(function (r) {
+      var t = r.covered.length + r.uncovered.length;
+      tb.append(h('tr', null, h('td', null, fileLink(r.file), r.d.status !== 'modified' ? h('span', { class: 'sub', text: ' ' + r.d.status }) : null), h('td', { class: 'n', text: t ? fmtPct(r.covered.length, t, mode()) : 'n/a' }),
+        h('td', { class: 'n', text: r.covered.length + ' of ' + t }), h('td', { class: 'n', text: String(r.changed) }), h('td', { class: 'mono', text: r.uncovered.length ? fmtRanges(listToRanges(r.uncovered), 20) : '' })));
+    });
+    out.append(h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'File' }), h('th', { class: 'n', text: 'Diff coverage' }), h('th', { class: 'n', text: 'Covered' }), h('th', { class: 'n', text: 'Lines in diff' }), h('th', { text: 'Changed lines not covered' }))), tb)));
+  }
+  var notes = h('div', { class: 'notes', style: 'margin-top:10px' });
+  if (d.missing.length) notes.append(h('div', { class: 'note warn' }, h('b', { text: plural(d.missing.length, 'changed file is', 'changed files are') + ' not in the report' }),
+    'Tests, docs and config are expected here. A source file here means no test loads it, so its changed lines are untested but do not lower the percent above: ',
+    h('span', { class: 'mono', text: d.missing.slice(0, 30).map(function (x) { return x.path + ' (+' + x.added.length + ')'; }).join(', ') + (d.missing.length > 30 ? ' and ' + (d.missing.length - 30) + ' more' : '') })));
+  if (d.skipped.length) notes.append(h('div', { class: 'note' }, h('b', { text: plural(d.skipped.length, 'file') + ' in the diff with nothing to check' }),
+    h('span', { class: 'mono', text: d.skipped.slice(0, 30).map(function (x) { return (x.d.path || x.d.oldPath) + ' (' + x.why + ')'; }).join(', ') + (d.skipped.length > 30 ? ' and ' + (d.skipped.length - 30) + ' more' : '') })));
+  if (notes.childNodes.length) out.append(notes);
+}
+
+/* ---------- Export ---------- */
+function renderExport(out) {
+  out.append(h('h2', { class: 'sec', text: 'Export as Markdown' }));
+  var ta = h('textarea', { readonly: true, spellcheck: 'false', 'aria-label': 'Markdown export', style: 'min-height:170px;background:var(--card)' });
+  function fill() { ta.value = toMarkdown(view.main.files.slice().sort(SORTS[state.sort]), view.totals, mode(), state.mdLimit); }
+  var copy = h('button', { class: 'btn', type: 'button', onclick: function () {
+    fill();
+    var done = function () { copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy Markdown'; }, 1400); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(done, function () { ta.select(); });
+    else ta.select();
+  } }, 'Copy Markdown');
+  var lim = h('select', { class: 's', 'aria-label': 'How many files to export', onchange: function (e) { state.mdLimit = +e.target.value; fill(); } },
+    [[10, 'Top 10 files'], [20, 'Top 20 files'], [50, 'Top 50 files'], [0, 'All files']].map(function (o) { return h('option', { value: o[0], selected: state.mdLimit === o[0], text: o[1] }); }));
+  out.append(h('div', { class: 'bar', style: 'margin:0 0 10px' }, copy, lim, h('span', { class: 'hint', style: 'margin:0', text: 'Uses the sort order chosen above. Paste it into an issue or a pull request comment.' })), ta);
+  ta.addEventListener('focus', fill);
+  fill();
+}
+
+/* ---------- Loading ---------- */
+function kindOf(text) {
+  var head = text.slice(0, 4000);
+  if (/^\s*[{[]/.test(head)) return 'report';
+  if (/(^|\n)(diff --git |@@ -\d+(,\d+)? \+\d+(,\d+)? @@|\+\+\+ )/.test(head) && /(^|\n)@@ -\d/.test(text.slice(0, 200000)) || /^diff --git /.test(head)) return 'diff';
+  if (/(^|\n)\s*(SF|TN):/.test(head) && /(^|\n)\s*(SF:|end_of_record)/.test(head)) return 'report';
+  return 'source';
+}
+function showErr(slot, msg) { var e = $('e-' + slot); e.textContent = msg || ''; e.hidden = !msg; }
+function setReports(slot, items, fromFiles) {
+  var t0 = performance.now(), reports = [], names = [], errs = [];
+  items.forEach(function (it) {
+    try { var r = parseReport(it.text); if (r) { reports.push(r); names.push(it.name); } }
+    catch (e) { errs.push((it.name ? it.name + ': ' : '') + e.message); }
+  });
+  if (slot === 'main') state.timing = { parse: performance.now() - t0 };
+  state.slot[slot] = { reports: reports, names: names, fromFiles: fromFiles };
+  if (slot === 'main') { state.open = null; state.shown = 100; }
+  showErr(slot, errs.join(' '));
+  var n = reports.reduce(function (a, r) { return a + r.files.length; }, 0);
+  if (fromFiles) {
+    var size = items.reduce(function (a, it) { return a + it.text.length; }, 0);
+    $('t-' + slot).value = size <= 300000 && items.length === 1 ? items[0].text : '';
+    $('t-' + slot).placeholder = size > 300000 || items.length > 1 ? 'Loaded from ' + plural(items.length, 'file') + ' (' + (size / 1048576).toFixed(1) + ' MB). The text is not shown here. Paste to replace it.' : $('t-' + slot).placeholder;
+  }
+  if (reports.length) $('s-' + slot).textContent = (names.filter(Boolean).join(', ') || 'Pasted text') + ': ' + plural(n, 'file record') + '.';
+  else $('s-' + slot).textContent = slot === 'main' ? 'Drop files here. Several reports are merged.' : 'Report 1 is "after", this one is "before".';
+}
+function setDiff(text, name) {
+  showErr('diff', '');
+  state.diff = parseDiff(text);
+  if (text.trim() && !state.diff.length) showErr('diff', 'No file changes found. Paste the output of "git diff", with the lines starting with diff, ---, +++ and @@.');
+  $('s-diff').textContent = state.diff.length ? (name ? name + ': ' : '') + plural(state.diff.length, 'file') + ' in the diff, ' + plural(state.diff.reduce(function (n, f) { return n + f.added.length; }, 0), 'added or changed line') + '.' : 'The diff must end at the commit report 1 was made from.';
+}
+// Files dropped or chosen: reports go to the panel they were dropped on, a diff to the diff panel, anything else is kept as source.
+function takeFiles(fileList, target) {
+  var files = Array.from(fileList || []);
+  if (!files.length) return;
+  Promise.all(files.map(function (f) { return f.text().then(function (t) { return { name: f.name, text: t, kind: kindOf(t) }; }); })).then(function (items) {
+    var reports = items.filter(function (i) { return i.kind === 'report'; });
+    var diffs = items.filter(function (i) { return i.kind === 'diff'; });
+    var sources = items.filter(function (i) { return i.kind === 'source'; });
+    if (target === 'diff' && !diffs.length && items.length === 1) { diffs = items; reports = []; sources = []; }
+    if (reports.length) setReports(target === 'base' ? 'base' : 'main', reports, true);
+    if (diffs.length) { $('t-diff').value = diffs[0].text.length <= 300000 ? diffs[0].text : ''; setDiff(diffs[0].text, diffs[0].name); }
+    sources.forEach(function (s) { state.sources.set('name:' + s.name, s.text); });
+    if (sources.length && !reports.length && !diffs.length && (target === 'main' || target === 'base')) showErr(target, plural(sources.length, 'file was', 'files were') + ' not recognised as a coverage report and kept as source code: ' + sources.map(function (s) { return s.name; }).join(', ') + '.');
+    recompute();
+  });
+}
+function loadSample() {
+  var a = sampleReport('after'), b = sampleReport('before');
+  $('t-main').value = a; $('t-base').value = b; $('t-diff').value = SAMPLE_DIFF;
+  setReports('main', [{ name: '', text: a }], false); setReports('base', [{ name: '', text: b }], false); setDiff(SAMPLE_DIFF);
+  state.sources = new Map([['src/services/pricing.js', SAMPLE_SRC]]);
+  state.selected = 'src/services/pricing.js';
+  recompute();
+}
+function clearAll() {
+  ['main', 'base', 'diff'].forEach(function (s) { $('t-' + s).value = ''; showErr(s, ''); });
+  $('exclude').value = '';
+  setReports('main', [], false); setReports('base', [], false); setDiff('');
+  state.sources = new Map(); state.selected = null; state.filter = ''; state.th = { global: {}, file: {} }; state.shown = 100;
+  recompute();
+}
+
+/* ---------- Wire up ---------- */
+var root = document.documentElement, themeBtn = $('theme');
+function curTheme() { return root.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }
+function themeLabel() { themeBtn.setAttribute('aria-label', curTheme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'); }
+themeLabel();
+themeBtn.addEventListener('click', function () {
+  var n = curTheme() === 'dark' ? 'light' : 'dark'; root.dataset.theme = n;
+  try { localStorage.setItem('coverage-reader:theme', n); } catch (e) {}
+  themeLabel();
+});
+var timer;
+function later(fn) { clearTimeout(timer); timer = setTimeout(fn, 200); }
+SLOTS.forEach(function (slot) {
+  $('t-' + slot).addEventListener('input', function (e) { var v = e.target.value; later(function () { setReports(slot, [{ name: '', text: v }], false); recompute(); }); });
+  $('f-' + slot).addEventListener('change', function (e) { takeFiles(e.target.files, slot); e.target.value = ''; });
+});
+$('t-diff').addEventListener('input', function (e) { var v = e.target.value; later(function () { setDiff(v); recompute(); }); });
+$('f-diff').addEventListener('change', function (e) { takeFiles(e.target.files, 'diff'); e.target.value = ''; });
+$('exclude').addEventListener('input', function () { later(recompute); });
+$('rounding').addEventListener('change', recompute);
+$('sample').addEventListener('click', loadSample);
+$('reset').addEventListener('click', clearAll);
+// "Choose files" labels are focusable through their hidden inputs' labels: make them work from the keyboard.
+Array.from(document.querySelectorAll('label.btn[for]')).forEach(function (l) {
+  l.tabIndex = 0; l.setAttribute('role', 'button');
+  l.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(l.getAttribute('for')).click(); } });
+});
+document.addEventListener('dragover', function (e) {
+  e.preventDefault();
+  ['main', 'base', 'diff'].forEach(function (s) { $('p-' + s).classList.toggle('over', !!(e.target.closest && e.target.closest('#p-' + s))); });
+});
+document.addEventListener('dragleave', function (e) { if (!e.relatedTarget) ['main', 'base', 'diff'].forEach(function (s) { $('p-' + s).classList.remove('over'); }); });
+document.addEventListener('drop', function (e) {
+  e.preventDefault();
+  var target = 'main';
+  ['main', 'base', 'diff'].forEach(function (s) { $('p-' + s).classList.remove('over'); if (e.target.closest && e.target.closest('#p-' + s)) target = s; });
+  if (e.dataTransfer && e.dataTransfer.files.length) takeFiles(e.dataTransfer.files, target);
+});
+loadSample();
+})();
+</script>
+</body>
+</html>
