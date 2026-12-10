@@ -48,7 +48,7 @@ Real reports were generated with three tools, each of which also prints its own 
 - **c8 and nyc disagree on everything else too, and both are right by their own rules.** c8 writes one statement per line (statements always equal lines) and one branch per V8 code block, all of type `branch`; nyc writes real statements and one branch per path of each `if`, `?:`, `||`, `switch` case and default argument. Same run: branches 22 of 32 in c8, 20 of 31 in nyc. Numbers from the two tools cannot be compared with each other.
 - **Ignore comments change the totals differently.** nyc drops an ignored function from the report (2 functions in the file), c8 keeps it and marks its lines as covered (3 functions).
 - **`--all` lists unloaded files at 0%, but c8 cannot see inside them.** For a file with 2 functions that no test loads, c8 reports 1 function and 1 branch (the whole file as one block); nyc reports 2 functions and 2 branches.
-- **Keys are absolute paths in the JSON and relative paths in the lcov** of the same run (`C:\...\src\math.js` and `srcmath.js`). The page removes the common folder and matches the rest.
+- **Keys are absolute paths in the JSON and relative paths in the lcov** of the same run (`C:\...\src\math.js` and `src\math.js`). The page removes the common folder and matches the rest.
 
 ## Limits
 
