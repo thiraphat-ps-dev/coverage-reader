@@ -470,7 +470,7 @@ function branchLines(f) {
 function branchLabel(b) {
   var s = 'block ' + b.block + ', branch ' + b.branch;
   if (b.type === 'if') s += b.branch === '0' ? ' (if path)' : ' (else path)';
-  else if (b.type) s += ' (' + b.type + ')';
+  else if (b.type && b.type !== 'branch') s += ' (' + b.type + ')';
   return s + (b.taken == null ? ': never reached' : ': not taken');
 }
 
